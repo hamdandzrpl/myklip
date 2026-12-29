@@ -2,10 +2,10 @@
 // Client ID is public by design; the origin allowlist in Google Cloud is the lock.
 const GOOGLE_CLIENT_ID = '676629696237-td8sdflsi4r5h0erk05guv7q2sqf627f.apps.googleusercontent.com';
 
-// this client is a "web application" type whose only registered redirect uris are the
-// make.com ones. whatever host we run on (localhost or pages.dev), the callback page is
-// served at that exact path so the redirect uri matches the registered one.
-const CALLBACK_PATH = '/make/oauth/cb/google-custom';
+// this client is a "web application" type. the callback page is served at
+// /oauth2callback.html on whichever host the app runs (localhost or workers.dev),
+// matching the authorized redirect uri registered in google cloud console.
+const CALLBACK_PATH = '/oauth2callback.html';
 
 // the origin the app is served from. in production this is the pages/workers url, which
 // must also be listed under authorized javascript origins in google cloud console.
@@ -38,25 +38,34 @@ window.addEventListener('message', ev => {
   if (ev.origin !== location.origin || !ev.data || ev.data.type !== 'myklip-oauth') return;
   if (ev.data.error) return showAuthError(ev.data.error);
   if (!ev.data.token) return showAuthError('no token returned');
-  token = { access_token: ev.data.token, expires_at: Date.now() + 3600 * 1000 };
+  setToken(ev.data.token, 3600);
   onLoggedIn();
 });
 
+const TOKEN_KEY = 'myklip-token';
+function setToken(accessToken, expiresInSec) {
+  token = { access_token: accessToken, expires_at: Date.now() + expiresInSec * 1000 };
+  try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token)); } catch {}
+}
+function clearToken() {
+  token = null;
+  try { sessionStorage.removeItem(TOKEN_KEY); } catch {}
+}
+
 function signIn() {
-  const redirect = location.origin + '/oauth2callback.html';
+  const redirect = location.origin + CALLBACK_PATH;
   const url = 'https://accounts.google.com/o/oauth2/auth' +
     '?client_id=' + encodeURIComponent(GOOGLE_CLIENT_ID) +
     '&redirect_uri=' + encodeURIComponent(redirect) +
     '&response_type=token' +
-    '&scope=' + encodeURIComponent(SCOPES) +
-    '&prompt=consent';
+    '&scope=' + encodeURIComponent(SCOPES);
   window.open(url, 'myklip-oauth', 'width=480,height=640');
 }
 
 function showAuthError(msg) {
   const el = $('yt-error');
   el.hidden = false;
-  el.textContent = 'Google login failed: ' + msg + '. Check that this Google account is a test user on the OAuth consent screen and that http://localhost:8000 is in the authorized origins.';
+  el.textContent = 'Google login failed: ' + msg + '. Check that this Google account is a test user on the OAuth consent screen and that ' + location.origin + ' is in the authorized origins.';
 }
 
 function onLoggedIn() {
@@ -102,7 +111,7 @@ function logout(expired) {
   if (token && !expired) {
     fetch('https://accounts.google.com/o/oauth2/revoke?token=' + token.access_token).catch(() => {});
   }
-  token = null;
+  clearToken();
   pickedFolder = null;
   pickedFile = null;
   $('yt-login').hidden = false;
@@ -367,4 +376,14 @@ document.addEventListener('DOMContentLoaded', () => {
   $('yt-pick').addEventListener('click', openFolderPicker);
   $('yt-form').addEventListener('submit', doUpload);
   $('yt-cancel').addEventListener('click', () => { $('yt-form-panel').hidden = true; pickedFile = null; });
+  // restore a token saved by sessionStorage so a refresh in the same tab stays logged in
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(TOKEN_KEY));
+    if (saved && saved.access_token && saved.expires_at > Date.now() + 30000) {
+      token = saved;
+      onLoggedIn();
+    } else {
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {}
 });

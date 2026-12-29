@@ -1,3 +1,4 @@
 1. app bisa post video dari drive to youtube
 2. app bisa post video dari drive to TikTok
-3. sisanya setelah 2 ini jadi
+3. youtube to drive(download video ke drive)
+4.sisanya setelah 2 ini jadi
