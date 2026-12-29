@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-action="accent" data-ground="sand" data-buttons="solid" data-density="regular">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>myklip: campaign clipping tools for your channel</title>
+<meta name="description" content="myklip is a dashboard for your campaign clipping tools: post videos from Drive to YouTube and TikTok from one place.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="myklip: campaign clipping tools for your channel">
+<meta property="og:description" content="Post videos from Drive to YouTube and TikTok from one dashboard.">
+<meta name="twitter:card" content="summary">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230a3bd1'/%3E%3Cpath d='M7 16V9.5l5 4 5-4V16' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" type="image/svg+xml">
+<meta name="theme-color" content="#ffffff">
+<!-- theme before first paint: saved choice, else the system's -->
+<script>
+  (() => {
+    const saved = localStorage.getItem('myklip-theme');
+    const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<link rel="stylesheet" href="assets/fonts/public-sans/font.css">
+<link rel="stylesheet" href="assets/system.css">
+<style>
+  :root {
+    --font-display: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-text: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --display-weight: 500;
+  }
+  /* light */
+  :root, :root[data-theme="light"] {
+    --p-bg: #f7f6f3;
+    --p-surface: #ffffff;
+    --p-ink: #14161a;
+    --p-muted: #5c616b;
+    --p-accent: #2f54e0;
+    --p-accent-ink: #ffffff;
+    --p-action: #2f54e0;
+    --p-action-ink: #ffffff;
+    --shell-line: color-mix(in oklab, var(--p-ink) 10%, transparent);
+    --shell-shadow: 0 1px 2px color-mix(in oklab, var(--p-ink) 5%, transparent),
+                     0 12px 32px -16px color-mix(in oklab, var(--p-ink) 18%, transparent);
+    --hover-fill: color-mix(in oklab, var(--p-ink) 5%, transparent);
+    color-scheme: light;
+  }
+  /* dark */
+  :root[data-theme="dark"] {
+    --p-bg: #0d0f13;
+    --p-surface: #16191f;
+    --p-ink: #eef0f4;
+    --p-muted: #9aa1ad;
+    --p-accent: #7d95ff;
+    --p-accent-ink: #0d0f13;
+    --p-action: #7d95ff;
+    --p-action-ink: #0d0f13;
+    --shell-line: color-mix(in oklab, var(--p-ink) 12%, transparent);
+    --shell-shadow: 0 1px 2px rgba(0,0,0,.4), 0 16px 40px -20px rgba(0,0,0,.6);
+    --hover-fill: color-mix(in oklab, var(--p-ink) 8%, transparent);
+    color-scheme: dark;
+  }
+  .side, .topbar { background: var(--p-surface); }
+
+  /* the shell: sticky sidebar, slim topbar with the theme switch */
+  .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100svh; }
+  @media (max-width: 899px) { .app { grid-template-columns: minmax(0, 1fr); } }
+
+  .side {
+    position: sticky; top: 0; height: 100svh; display: flex; flex-direction: column;
+    border-right: 1px solid var(--shell-line); padding: var(--s-5) var(--s-4);
+  }
+  .side__logo { display: inline-flex; align-items: center; gap: var(--s-2); font: 500 20px/1 var(--font-display); letter-spacing: -0.02em; padding: var(--s-2); }
+  .side__logo .mark { border-radius: 6px; }
+  .side__group { margin-top: var(--s-7); display: grid; gap: 2px; }
+  .side__label { font-size: var(--t-label); font-weight: 500; color: var(--muted); letter-spacing: 0.01em; padding: 0 var(--s-3); margin-bottom: var(--s-2); }
+  .side__tab {
+    display: flex; align-items: center; gap: var(--s-3); min-height: 40px; padding: 0 var(--s-3);
+    border-radius: var(--r-md); font-size: var(--t-small); font-weight: 500; color: var(--ink);
+    border: 0; background: none; cursor: pointer; text-align: left; width: 100%;
+    transition: background-color var(--m-out) var(--ease), color var(--m-out) var(--ease);
+  }
+  .side__tab:hover { background: var(--hover-fill); }
+  .side__tab[aria-selected="true"] { background: var(--p-bg); box-shadow: inset 0 0 0 1px var(--shell-line); }
+  .side__tab[aria-selected="true"] .side__ic { color: var(--accent); }
+  .side__tab svg { width: 17px; height: 17px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .side__soon { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--muted); border: 1px solid var(--shell-line); border-radius: 999px; padding: 1px 8px; }
+  .side__foot { margin-top: auto; padding: var(--s-3); font-size: var(--t-label); color: var(--muted); }
+
+  .main { min-width: 0; }
+  .topbar {
+    position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: var(--s-4);
+    height: 64px; padding: 0 var(--s-7); border-bottom: 1px solid var(--shell-line);
+  }
+  .topbar__crumb { font-size: var(--t-small); font-weight: 500; }
+  .topbar__crumb .muted { font-weight: 400; }
+  .topbar__spacer { flex: 1; }
+
+  /* the switch: a small track with a sun and a moon */
+  .theme-switch {
+    display: inline-flex; align-items: center; height: 36px; padding: 3px; border-radius: 999px;
+    border: 1px solid var(--shell-line); background: var(--p-bg); cursor: pointer; position: relative;
+  }
+  .theme-switch__thumb {
+    position: absolute; top: 3px; left: 3px; width: 44px; height: 28px; border-radius: 999px;
+    background: var(--p-surface); box-shadow: 0 1px 3px color-mix(in oklab, var(--p-ink) 25%, transparent);
+    transition: transform var(--m-sheet) var(--ease);
+  }
+  :root[data-theme="dark"] .theme-switch__thumb { transform: translateX(44px); }
+  .theme-switch button {
+    position: relative; z-index: 1; width: 44px; height: 28px; border: 0; background: none; cursor: pointer;
+    display: grid; place-items: center; color: var(--muted); border-radius: 999px;
+  }
+  .theme-switch button[aria-pressed="true"] { color: var(--ink); }
+  .theme-switch svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  .content { padding: var(--s-8) var(--s-7) var(--s-9); max-width: 1040px; }
+  @media (max-width: 899px) { .content { padding: var(--s-6) var(--s-5) var(--s-8); } @media (max-width: 639px) { .content { padding: var(--s-5) var(--s-4) var(--s-7); } } }
+
+  .page-head { display: grid; gap: var(--s-3); margin-bottom: var(--s-7); }
+  .page-head .t-label { color: var(--muted); }
+  .page-head h1 { font-size: clamp(26px, 3vw, 34px); line-height: 1.15; }
+  .page-head p { color: var(--muted); max-width: 58ch; }
+
+  /* panels */
+  .panel {
+    background: var(--p-surface); border: 1px solid var(--shell-line); border-radius: var(--r-lg);
+    box-shadow: var(--shell-shadow); padding: var(--s-7); display: grid; gap: var(--s-4); justify-items: start;
+  }
+  .soon-badge {
+    display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-label); font-weight: 500;
+    color: var(--muted); border: 1px solid var(--shell-line); border-radius: 999px; padding: 4px 12px;
+  }
+  .soon-badge::before { content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }
+  .panel h2 { font-size: var(--t-h3); font-weight: 500; }
+  .panel p { color: var(--muted); max-width: 52ch; }
+  .panel ul { display: grid; gap: var(--s-2); }
+  .panel li { display: flex; gap: var(--s-3); align-items: baseline; font-size: var(--t-small); color: var(--ink); }
+  .panel li::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 999px; background: var(--accent); transform: translateY(-2px); }
+
+  /* dashboard tab: one card per tool */
+  .tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--s-5); }
+  .tool {
+    display: grid; gap: var(--s-3); align-content: start; text-align: left; width: 100%;
+    background: var(--p-surface); border: 1px solid var(--shell-line); border-radius: var(--r-lg);
+    box-shadow: var(--shell-shadow); padding: var(--s-6); cursor: pointer; color: var(--ink); font: inherit;
+    transition: transform var(--m-out) var(--ease), border-color var(--m-out) var(--ease);
+  }
+  @media (hover: hover) { .tool:hover { transform: translateY(-3px); border-color: color-mix(in oklab, var(--accent) 45%, var(--shell-line)); } }
+  .tool__ic {
+    width: 40px; height: 40px; border-radius: var(--r-md); display: grid; place-items: center;
+    background: color-mix(in oklab, var(--accent) 10%, transparent); color: var(--accent);
+  }
+  .tool__ic svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .tool h3 { font-size: var(--t-card); font-weight: 500; }
+  .tool p { font-size: var(--t-small); color: var(--muted); }
+  .tool__soon { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-label); color: var(--muted); }
+  .tool__soon::before { content: ""; width: 6px; height: 6px; border-radius: 999px; border: 1.5px solid var(--muted); }
+  .tool--active .tool__soon::before { background: var(--accent); border-color: var(--accent); }
+  .tool--active .tool__soon { color: var(--ink); }
+
+  [role="tabpanel"][hidden] { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    [role="tabpanel"]:not([hidden]) { animation: tab-in var(--m-state) var(--ease); }
+    @keyframes tab-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  }
+
+  /* phone: the sidebar becomes a horizontal tab strip, the topbar keeps the switch */
+  @media (max-width: 899px) {
+    .side { position: static; height: auto; flex-direction: row; align-items: center; gap: var(--s-4);
+            border-right: 0; border-bottom: 1px solid var(--shell-line); padding: var(--s-3) var(--s-4); overflow-x: auto; }
+    .side__logo { padding: 0; flex: none; }
+    .side__group { margin: 0; display: flex; gap: var(--s-1); }
+    .side__label, .side__foot { display: none; }
+    .side__tab { width: auto; white-space: nowrap; }
+    .side__soon { display: none; }
+    .topbar { padding: 0 var(--s-4); height: 56px; }
+  }
+
+  /* drive to youtube: picker + upload flow */
+  .yt { display: grid; gap: var(--s-5); }
+  .yt__row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+  .yt__account { display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-small); }
+  .yt__avatar { width: 32px; height: 32px; border-radius: 999px; flex: none; background: color-mix(in oklab, var(--accent) 12%, transparent); display: grid; place-items: center; color: var(--accent); font-weight: 600; overflow: hidden; }
+  .yt__avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .yt__meta { display: grid; gap: 1px; }
+  .yt__meta b { font-weight: 500; }
+  .yt__meta span { color: var(--muted); font-size: var(--t-label); }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: var(--s-2); min-height: 40px; padding: 0 var(--s-5);
+    border-radius: var(--r-md); font-size: var(--t-small); font-weight: 500; cursor: pointer; color: var(--ink);
+    background: var(--p-surface); border: 1px solid var(--shell-line);
+    transition: background-color var(--m-out) var(--ease), border-color var(--m-out) var(--ease), opacity var(--m-out) var(--ease);
+  }
+  .btn:hover { background: var(--hover-fill); }
+  .btn--primary { background: var(--p-action); border-color: var(--p-action); color: var(--p-action-ink); }
+  .btn--primary:hover { filter: brightness(1.08); background: var(--p-action); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  .yt__files { display: grid; gap: var(--s-2); width: 100%; }
+  .yt__file {
+    display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3);
+    border: 1px solid var(--shell-line); border-radius: var(--r-md); cursor: pointer; text-align: left;
+    background: var(--p-surface); color: var(--ink); font: inherit; width: 100%;
+    transition: background-color var(--m-out) var(--ease), border-color var(--m-out) var(--ease);
+  }
+  .yt__file:hover { background: var(--hover-fill); }
+  .yt__file[aria-checked="true"] { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 6%, var(--p-surface)); }
+  .yt__file:disabled { cursor: not-allowed; opacity: .6; }
+  .yt__thumb { width: 64px; height: 36px; border-radius: 6px; flex: none; object-fit: cover; background: var(--p-bg); }
+  .yt__fileinfo { min-width: 0; display: grid; gap: 1px; flex: 1; }
+  .yt__fileinfo b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .yt__fileinfo span { font-size: var(--t-label); color: var(--muted); }
+  .yt__tag { flex: none; font-size: 11px; font-weight: 500; border-radius: 999px; padding: 3px 10px; border: 1px solid var(--shell-line); color: var(--muted); }
+  .yt__tag--done { color: #1a7f37; border-color: color-mix(in oklab, #1a7f37 35%, transparent); background: color-mix(in oklab, #1a7f37 8%, transparent); }
+  :root[data-theme="dark"] .yt__tag--done { color: #4ade80; }
+  .yt__file .radio { flex: none; width: 16px; height: 16px; border-radius: 999px; border: 1.5px solid var(--muted); display: grid; place-items: center; }
+  .yt__file[aria-checked="true"] .radio { border-color: var(--accent); }
+  .yt__file[aria-checked="true"] .radio::after { content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }
+
+  .yt__form { display: grid; gap: var(--s-4); width: 100%; }
+  .yt__field { display: grid; gap: var(--s-1); }
+  .yt__field label { font-size: var(--t-label); font-weight: 500; color: var(--muted); }
+  .yt__field input[type="text"], .yt__field textarea, .yt__field select {
+    font: inherit; font-size: var(--t-small); color: var(--ink); background: var(--p-bg);
+    border: 1px solid var(--shell-line); border-radius: var(--r-md); padding: 10px var(--s-3); width: 100%;
+  }
+  .yt__field textarea { resize: vertical; min-height: 72px; }
+  .yt__field input:focus, .yt__field textarea:focus, .yt__field select:focus { outline: 2px solid color-mix(in oklab, var(--accent) 45%, transparent); outline-offset: 1px; border-color: var(--accent); }
+  .yt__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
+  @media (max-width: 639px) { .yt__grid { grid-template-columns: 1fr; } }
+
+  .yt__progress { width: 100%; display: grid; gap: var(--s-2); }
+  .yt__bar { height: 8px; border-radius: 999px; background: var(--p-bg); border: 1px solid var(--shell-line); overflow: hidden; }
+  .yt__bar i { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width var(--m-out) var(--ease); }
+  .yt__status { font-size: var(--t-small); color: var(--muted); }
+
+  .yt__note { font-size: var(--t-label); color: var(--muted); }
+  .yt__error { font-size: var(--t-small); color: #b3261e; }
+  :root[data-theme="dark"] .yt__error { color: #f2b8b5; }
+  .yt__hint { display: flex; gap: var(--s-3); align-items: baseline; font-size: var(--t-small); color: var(--muted); }
+  .yt__hint::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 999px; background: var(--accent); transform: translateY(-2px); }
+  .yt__done { display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-small); color: #1a7f37; }
+  :root[data-theme="dark"] .yt__done { color: #4ade80; }
+  .yt__done a { color: inherit; font-weight: 500; }
+
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="side__logo" href="#top" aria-label="myklip home">
+      <span class="mark" data-mark="stack" aria-hidden="true"></span>myklip
+    </a>
+    <nav class="side__group" role="tablist" aria-label="Tools">
+      <p class="side__label">Menu</p>
+      <button class="side__tab" id="tab-dashboard" role="tab" aria-selected="true" aria-controls="panel-dashboard">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5"/><rect x="10" y="2" width="6" height="4" rx="1.5"/><rect x="2" y="11" width="6" height="5" rx="1.5"/><rect x="10" y="8" width="6" height="8" rx="1.5"/></svg>
+        Dashboard
+      </button>
+      <button class="side__tab" id="tab-youtube" role="tab" aria-selected="false" aria-controls="panel-youtube" tabindex="-1">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="4" width="15" height="10" rx="3"/><path d="M7.5 7l4 2-4 2z"/></svg>
+        Drive to YouTube
+      </button>
+      <button class="side__tab" id="tab-tiktok" role="tab" aria-selected="false" aria-controls="panel-tiktok" tabindex="-1">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11 2.5v9a3.5 3.5 0 1 1-3-3.46"/><path d="M11 2.5c.5 2 2 3.5 4.5 3.5"/></svg>
+        Drive to TikTok <span class="side__soon">soon</span>
+      </button>
+      <button class="side__tab" id="tab-more" role="tab" aria-selected="false" aria-controls="panel-more" tabindex="-1">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>
+        More tools <span class="side__soon">soon</span>
+      </button>
+    </nav>
+    <p class="side__foot">&copy; 2026 myklip</p>
+  </aside>
+
+  <main class="main" id="top">
+    <header class="topbar">
+      <span class="topbar__crumb" id="crumb">Dashboard</span>
+      <span class="topbar__spacer"></span>
+      <div class="theme-switch" role="group" aria-label="Theme">
+        <span class="theme-switch__thumb" aria-hidden="true"></span>
+        <button id="theme-light" aria-pressed="false" aria-label="Light mode" title="Light mode">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="3.5"/><path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.7 3.7l1.4 1.4M12.9 12.9l1.4 1.4M14.3 3.7l-1.4 1.4M5.1 12.9l-1.4 1.4"/></svg>
+        </button>
+        <button id="theme-dark" aria-pressed="false" aria-label="Dark mode" title="Dark mode">
+          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M14.5 11A6.5 6.5 0 0 1 7 3.5a6.5 6.5 0 1 0 7.5 7.5z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="content">
+      <section id="panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+        <header class="page-head">
+          <p class="t-label">Dashboard</p>
+          <h1>Your tools, one place</h1>
+          <p>Pick a tool to start. Each one posts a video from your Google Drive straight to a platform, without downloading it first.</p>
+        </header>
+        <div class="tools">
+          <button class="tool tool--active" data-goto="tab-youtube">
+            <span class="tool__ic"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1.5" y="4" width="15" height="10" rx="3"/><path d="M7.5 7l4 2-4 2z"/></svg></span>
+            <h3>Drive to YouTube</h3>
+            <p>Upload a Drive video to your YouTube channel with title, description and visibility set before it goes.</p>
+            <span class="tool__soon">Ready to use</span>
+          </button>
+          <button class="tool" data-goto="tab-tiktok">
+            <span class="tool__ic"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M11 2.5v9a3.5 3.5 0 1 1-3-3.46"/><path d="M11 2.5c.5 2 2 3.5 4.5 3.5"/></svg></span>
+            <h3>Drive to TikTok</h3>
+            <p>Post a vertical clip from Drive to TikTok with the caption and privacy set before it goes.</p>
+            <span class="tool__soon">Coming soon</span>
+          </button>
+          <button class="tool" data-goto="tab-more">
+            <span class="tool__ic"><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg></span>
+            <h3>More tools</h3>
+            <p>Scheduling, clipping into shorts, and cross-posting to several platforms at once, after the first two work.</p>
+            <span class="tool__soon">Planned</span>
+          </button>
+        </div>
+      </section>
+
+      <section id="panel-youtube" role="tabpanel" aria-labelledby="tab-youtube" hidden>
+        <header class="page-head">
+          <p class="t-label">Tool</p>
+          <h1>Drive to YouTube</h1>
+          <p>Login with your Google account, pick a folder on your Drive, choose a video, and myklip uploads it straight to your channel.</p>
+        </header>
+        <div class="yt">
+          <div class="panel">
+            <div class="yt__row">
+              <div class="yt__account" id="yt-account" hidden>
+                <span class="yt__avatar" id="yt-avatar" aria-hidden="true"></span>
+                <span class="yt__meta"><b id="yt-name"></b><span id="yt-email"></span></span>
+              </div>
+              <span class="yt__spacer" style="flex:1"></span>
+              <button class="btn btn--primary" id="yt-login">
+                <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5a6.5 6.5 0 1 0 4.6 11.1"/><path d="M9 6v3l2.5 2.5"/></svg>
+                Login with Google
+              </button>
+              <button class="btn" id="yt-logout" hidden>Logout</button>
+            </div>
+            <p class="yt__note" id="yt-note">Your Google account stays yours: myklip only asks for Drive read access and YouTube upload access.</p>
+            <p class="yt__error" id="yt-error" hidden></p>
+          </div>
+
+          <div class="panel" id="yt-pick-panel" hidden>
+            <h2>Pick a video from Drive</h2>
+            <div class="yt__row">
+              <button class="btn btn--primary" id="yt-pick">
+                <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5.5v-2h2M13.5 5.5v-2h-2M2.5 12.5v2h2M13.5 12.5v2h-2"/></svg>
+                Choose from Drive
+              </button>
+              <span class="yt__note">Opens the Google picker so you can pick any folder or video.</span>
+            </div>
+            <div class="yt__files" id="yt-files" role="listbox" aria-label="Videos in the picked folder"></div>
+            <p class="yt__hint">Videos already uploaded from myklip are marked and locked, so the same file cannot be uploaded twice.</p>
+          </div>
+
+          <div class="panel" id="yt-form-panel" hidden>
+            <h2>Upload <span id="yt-file-title"></span></h2>
+            <form class="yt__form" id="yt-form">
+              <div class="yt__grid">
+                <div class="yt__field">
+                  <label for="yt-title">Title</label>
+                  <input type="text" id="yt-title" maxlength="100" required>
+                </div>
+                <div class="yt__field">
+                  <label for="yt-privacy">Visibility</label>
+                  <select id="yt-privacy">
+                    <option value="public">Public</option>
+                    <option value="unlisted">Unlisted</option>
+                    <option value="private" selected>Private</option>
+                  </select>
+                </div>
+              </div>
+              <div class="yt__field">
+                <label for="yt-desc">Description</label>
+                <textarea id="yt-desc" maxlength="5000"></textarea>
+              </div>
+              <div class="yt__row">
+                <button class="btn btn--primary" type="submit" id="yt-upload">
+                  <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 13V3.5M5 7l4-3.5L13 7"/></svg>
+                  Upload to YouTube
+                </button>
+                <button class="btn" type="button" id="yt-cancel">Cancel</button>
+              </div>
+            </form>
+            <div class="yt__progress" id="yt-progress" hidden>
+              <div class="yt__bar"><i id="yt-bar"></i></div>
+              <p class="yt__status" id="yt-status"></p>
+            </div>
+            <p class="yt__done" id="yt-done" hidden>
+              Uploaded. <a id="yt-watch" target="_blank" rel="noopener">Watch on YouTube</a>
+            </p>
+            <p class="yt__error" id="yt-upload-error" hidden></p>
+            <p class="yt__note">Uploading streams the file from Drive through this page to YouTube. Keep this tab open until the progress bar finishes. Videos from unaudited apps land as private first, so check the channel for the final state.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-tiktok" role="tabpanel" aria-labelledby="tab-tiktok" hidden>
+        <header class="page-head">
+          <p class="t-label">Tool</p>
+          <h1>Drive to TikTok</h1>
+          <p>Connect your Drive and TikTok account, pick a vertical video, caption it, and myklip posts it for you.</p>
+        </header>
+        <div class="panel">
+          <span class="soon-badge">Coming soon</span>
+          <h2>Post a Drive video to TikTok</h2>
+          <p>The posting flow is being built. Once it is live, this is where you pick the clip and send it.</p>
+          <ul>
+            <li>Pick a video straight from Drive, no download</li>
+            <li>Caption and privacy before it goes</li>
+            <li>Built for vertical clips</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="panel-more" role="tabpanel" aria-labelledby="tab-more" hidden>
+        <header class="page-head">
+          <p class="t-label">Roadmap</p>
+          <h1>More tools on the way</h1>
+          <p>The YouTube and TikTok posters come first. The rest follows once those two work.</p>
+        </header>
+        <div class="panel">
+          <span class="soon-badge">Planned</span>
+          <h2>What comes after the first two</h2>
+          <p>Nothing here is built yet; the order below is the plan, not a promise.</p>
+          <ul>
+            <li>Schedule a post for later</li>
+            <li>Clip a long video into shorts</li>
+            <li>Post one video to several platforms</li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<script>
+  // tabs: click or arrow keys; the topbar crumb follows the tab; tool cards on the dashboard jump to their tab
+  (() => {
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const crumb = document.getElementById('crumb');
+    const names = { 'tab-dashboard': 'Dashboard', 'tab-youtube': 'Dashboard / Drive to YouTube', 'tab-tiktok': 'Dashboard / Drive to TikTok', 'tab-more': 'Dashboard / More tools' };
+    const select = (tab, focus = true) => {
+      tabs.forEach(t => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on);
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+      crumb.textContent = names[tab.id];
+      if (focus) tab.focus();
+    };
+    tabs.forEach(tab => {
+      tab.addEventListener('click', () => select(tab, false));
+      tab.addEventListener('keydown', e => {
+        const i = tabs.indexOf(tab);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); select(tabs[(i + 1) % tabs.length]); }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); select(tabs[(i - 1 + tabs.length) % tabs.length]); }
+        if (e.key === 'Home') { e.preventDefault(); select(tabs[0]); }
+        if (e.key === 'End') { e.preventDefault(); select(tabs[tabs.length - 1]); }
+      });
+    });
+    document.querySelectorAll('.tool[data-goto]').forEach(card => {
+      card.addEventListener('click', () => select(document.getElementById(card.dataset.goto), false));
+    });
+  })();
+
+  // theme: the two buttons are the switch; the choice is saved and the icon reflects it
+  (() => {
+    const root = document.documentElement;
+    const light = document.getElementById('theme-light');
+    const dark = document.getElementById('theme-dark');
+    const apply = theme => {
+      root.dataset.theme = theme;
+      localStorage.setItem('myklip-theme', theme);
+      light.setAttribute('aria-pressed', theme === 'light');
+      dark.setAttribute('aria-pressed', theme === 'dark');
+      document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0d0f13' : '#f7f6f3';
+    };
+    light.addEventListener('click', () => apply('light'));
+    dark.addEventListener('click', () => apply('dark'));
+    apply(root.dataset.theme === 'dark' ? 'dark' : 'light');
+  })();
+</script>
+<script src="assets/myklip.js"></script>
+</body>
+</html>

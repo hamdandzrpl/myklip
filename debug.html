@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Google OAuth probe</title>
+<script src="https://accounts.google.com/gsi/client" defer></script>
+</head>
+<body>
+<button id="b">Login with Google (token client)</button>
+<pre id="out">waiting for gsi...</pre>
+<script>
+  const out = t => document.getElementById('out').textContent += "\n" + t;
+  const log = (...a) => { console.log(...a); out(a.join(' ')); };
+  window.addEventListener('error', e => log('WINDOW ERROR:', e.message, e.filename));
+  let waited = 0;
+  const w = setInterval(() => {
+    waited += 200;
+    if (window.google?.accounts?.oauth) {
+      clearInterval(w);
+      log('gsi loaded OK after', waited, 'ms');
+      const tc = google.accounts.oauth2.initTokenClient({
+        client_id: '535941061447-c5isif4gnpuuskqeqdermgktcfukjlqt.apps.googleusercontent.com',
+        scope: 'https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/youtube.upload',
+        callback: r => log('token callback:', JSON.stringify(r)),
+      });
+      document.getElementById('b').onclick = () => { log('button clicked, requesting token...'); tc.requestAccessToken(); };
+      log('client ready, click the button');
+    } else if (waited > 8000) {
+      clearInterval(w);
+      log('gsi NOT loaded after 8s. window.google =', typeof window.google);
+    }
+  }, 200);
+</script>
+</body>
+</html>

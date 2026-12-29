@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>myklip: Google sign-in</title></head>
+<body>
+<p>Signing in to myklip... this window closes by itself.</p>
+<script>
+  // Google redirects back here with the access token in the URL hash (implicit flow).
+  // We pass it to the page that opened this popup and close ourselves.
+  (() => {
+    const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const token = params.get('access_token');
+    const error = params.get('error');
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'myklip-oauth', token, error }, location.origin);
+    }
+    document.body.innerHTML = token
+      ? '<p>Signed in. You can close this window.</p>'
+      : '<p>Sign-in failed: ' + (error || 'no token returned') + '. Close this window and try again.</p>';
+    if (token) setTimeout(() => window.close(), 600);
+  })();
+</script>
+</body>
+</html>
