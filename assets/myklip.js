@@ -1,11 +1,15 @@
 // myklip: Drive to YouTube
 // Client ID is public by design; the origin allowlist in Google Cloud is the lock.
-const GOOGLE_CLIENT_ID = '676629696237-fptnspfauog90bk0ikdf2gkcnq8nhdjn.apps.googleusercontent.com';
+const GOOGLE_CLIENT_ID = '676629696237-td8sdflsi4r5h0erk05guv7q2sqf627f.apps.googleusercontent.com';
 
-// this client is a "web application" type with redirect URIs only (the ones make.com uses),
-// so the only origins google will accept for the popup flow are the registered redirect
-// uris. we reuse one: serve the callback page at that exact path locally.
+// this client is a "web application" type whose only registered redirect uris are the
+// make.com ones. whatever host we run on (localhost or pages.dev), the callback page is
+// served at that exact path so the redirect uri matches the registered one.
 const CALLBACK_PATH = '/make/oauth/cb/google-custom';
+
+// the origin the app is served from. in production this is the pages/workers url, which
+// must also be listed under authorized javascript origins in google cloud console.
+const APP_ORIGIN = location.origin;
 
 // scopes: read Drive files + upload to YouTube + see the channel to identify it
 const SCOPES = [
@@ -39,7 +43,7 @@ window.addEventListener('message', ev => {
 });
 
 function signIn() {
-  const redirect = location.origin + CALLBACK_PATH;
+  const redirect = location.origin + '/oauth2callback.html';
   const url = 'https://accounts.google.com/o/oauth2/auth' +
     '?client_id=' + encodeURIComponent(GOOGLE_CLIENT_ID) +
     '&redirect_uri=' + encodeURIComponent(redirect) +
