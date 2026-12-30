@@ -1,12 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "myklip",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-07",
   "observability": {
     "enabled": true
   },
   "assets": {
-    "directory": "."
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   },
   "routes": [
     { "pattern": "myklip.tarvane.biz.id", "custom_domain": true }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>myklip: TikTok sign-in</title></head>
+<body>
+<p>Signing in to TikTok for myklip... this window closes by itself.</p>
+<script>
+  // TikTok redirects back here with ?code=...&state=... after the user approves access.
+  // Pass the code to the page that opened this popup; the page exchanges it via the worker.
+  (() => {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    const error = params.get('error') || params.get('error_description');
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({ type: 'myklip-tiktok-oauth', code, state, error }, location.origin);
+    }
+    document.body.innerHTML = code
+      ? '<p>Approved. You can close this window.</p>'
+      : '<p>TikTok sign-in failed: ' + (error || 'no code returned') + '. Close this window and try again.</p>';
+    if (code) setTimeout(() => window.close(), 600);
+  })();
+</script>
+</body>
+</html>

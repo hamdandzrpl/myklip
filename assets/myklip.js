@@ -52,6 +52,11 @@ let uploading = false;
 let presets = loadPresets();
 let externalOccupied = []; // publishAt timestamps of videos scheduled on the channel
 let externalFetchedAt = 0;
+let lastUploadDone = false;    // the done panel is showing after a successful upload
+let uploadCancelled = false;   // the user pressed "Cancel upload"
+let uploadAbort = null;        // AbortController for the active download/upload
+let folderLoadPromise = null;  // resolves when the current folder list finishes rendering
+let currentFolderVideos = [];  // video files of the folder currently listed
 
 const $ = id => document.getElementById(id);
 
@@ -61,6 +66,55 @@ function fmtDateTime(value) {
   return d.toLocaleString(undefined, {
     weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
     hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function fmtSpeed(bytesPerSec) {
+  if (!isFinite(bytesPerSec) || bytesPerSec <= 0) return '';
+  if (bytesPerSec >= 1e6) return (bytesPerSec / 1e6).toFixed(1) + ' MB/s';
+  if (bytesPerSec >= 1e3) return Math.round(bytesPerSec / 1e3) + ' KB/s';
+  return Math.round(bytesPerSec) + ' B/s';
+}
+
+function fmtEta(sec) {
+  if (!isFinite(sec) || sec < 0) return '';
+  sec = Math.round(sec);
+  if (sec < 60) return sec + 's';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m < 60) return m + 'm ' + s + 's';
+  return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+}
+
+function fmtIn(ms) {
+  if (ms <= 0) return 'now';
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return 'in ' + mins + ' min';
+  const h = Math.floor(mins / 60), m = mins % 60;
+  if (h < 24) return 'in ' + h + 'h' + (m ? ' ' + m + 'm' : '');
+  const d = Math.floor(h / 24), rh = h % 24;
+  return 'in ' + d + 'd' + (rh ? ' ' + rh + 'h' : '');
+}
+
+// the stepper above the upload workspace: 1 pick, 2 details, 3 upload
+function updateSteps() {
+  const list = $('yt-steps');
+  if (!list) return;
+  const order = { pick: 0, details: 1, upload: 2 };
+  let stage = 'pick';
+  if (token) {
+    if (uploading) stage = 'upload';
+    else if (lastUploadDone) stage = 'done';
+    else if (pickedFile) stage = 'details';
+  }
+  list.querySelectorAll('li').forEach(li => {
+    const key = li.dataset.step;
+    let state = 'todo';
+    if (stage === 'done') state = 'done';
+    else if (order[key] < order[stage]) state = 'done';
+    else if (key === stage) state = 'active';
+    li.dataset.state = state;
+    if (state === 'active') li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
   });
 }
 
@@ -120,6 +174,8 @@ function updateOverview() {
     g.textContent = token ? 'Connected' : 'Not connected';
     g.dataset.state = token ? 'on' : 'off';
   }
+  const gh = document.getElementById('stat-google-hint');
+  if (gh && !token) gh.textContent = 'Drive read, YouTube upload';
 }
 
 function onLoggedIn() {
@@ -132,6 +188,8 @@ function onLoggedIn() {
   $('yt-note').hidden = true;
   $('yt-account').hidden = false;
   updateOverview();
+  updateSteps();
+  window.dispatchEvent(new Event('myklip-google-auth'));
   fetchChannel();
   renderTracking();
   refreshExternalOccupied(true);
@@ -163,6 +221,8 @@ async function fetchChannel() {
     const sn = ch.snippet;
     $('yt-name').textContent = sn.title;
     $('yt-email').textContent = 'YouTube channel';
+    const gh = $('stat-google-hint');
+    if (gh) gh.textContent = 'YouTube · ' + sn.title;
     const av = $('yt-avatar');
     if (sn.thumbnails && sn.thumbnails.default) av.innerHTML = '<img src="' + sn.thumbnails.default.url + '" alt="">';
     else av.textContent = (sn.title || '?').trim().charAt(0).toUpperCase();
@@ -194,8 +254,18 @@ function logout(expired) {
   $('yt-note').textContent = expired
     ? 'Your Google session expired. Log in again to continue; your last folder and form will come back.'
     : 'Your Google account stays yours: myklip only asks for Drive read access and YouTube upload access.';
+  lastUploadDone = false;
   updateOverview();
+  updateSteps();
+  window.dispatchEvent(new Event('myklip-google-auth'));
 }
+
+// Drive to TikTok lives in its own script but shares this Google session for listing
+// and streaming Drive files. The token never leaves this page for any other purpose.
+window.myklipGoogle = {
+  getToken: () => (token && token.expires_at > Date.now() + 5000 ? token.access_token : null),
+  signIn,
+};
 
 // ---------- drive picker (Picker API needs an API key; the simple file dialog needs none) ----------
 // list the drive root and folders ourselves. pick a folder, list its videos.
@@ -215,6 +285,9 @@ async function listDrive(q, orderBy = 'folder,name') {
 
 async function openFolderPicker() {
   // start from My Drive: list folders
+  $('yt-list-tools').hidden = true;
+  $('yt-search-empty').hidden = true;
+  currentFolderVideos = [];
   try {
     const folders = await listDrive("mimeType = 'application/vnd.google-apps.folder' and trashed = false", 'name');
     renderFolderList(folders);
@@ -231,6 +304,9 @@ async function openFolderPicker() {
 function renderFolderList(folders) {
   const box = $('yt-files');
   box.innerHTML = '';
+  $('yt-list-tools').hidden = true;
+  $('yt-search-empty').hidden = true;
+  currentFolderVideos = [];
   const info = document.createElement('p');
   info.className = 'yt__note';
   info.textContent = 'Pick a folder to see its videos (sub-folders come first).';
@@ -256,7 +332,7 @@ function renderFolderList(folders) {
 
 // restoreFileId is passed when reopening a remembered folder after a refresh.
 // when it is undefined the user picked this folder by hand, so the old selection is dropped.
-async function openFolder(folder, restoreFileId) {
+function openFolder(folder, restoreFileId) {
   pickedFolder = { id: folder.id, name: folder.name };
   if (restoreFileId === undefined) {
     restoreFileId = null;
@@ -264,18 +340,28 @@ async function openFolder(folder, restoreFileId) {
   } else {
     saveLast({ folder: pickedFolder, fileId: restoreFileId });
   }
+  $('yt-list-tools').hidden = true;
+  $('yt-search-empty').hidden = true;
+  $('yt-search').value = '';
+  currentFolderVideos = [];
   const box = $('yt-files');
   box.innerHTML = '';
   const info = document.createElement('p');
   info.className = 'yt__note';
   info.textContent = 'Loading videos from ' + folder.name + '...';
   box.appendChild(info);
-  try {
-    const files = await listDrive("'" + folder.id + "' in parents and trashed = false", 'folder,name');
-    renderVideos(files, restoreFileId);
-  } catch (e) {
-    info.textContent = 'Could not list the folder: ' + e.message;
-  }
+  const restoreId = restoreFileId;
+  folderLoadPromise = (async () => {
+    try {
+      const files = await listDrive("'" + folder.id + "' in parents and trashed = false", 'folder,name');
+      // ignore a late response if the user has already opened another folder
+      if (!pickedFolder || pickedFolder.id !== folder.id) return;
+      renderVideos(files, restoreId);
+    } catch (e) {
+      if (pickedFolder && pickedFolder.id === folder.id) info.textContent = 'Could not list the folder: ' + e.message;
+    }
+  })();
+  return folderLoadPromise;
 }
 
 async function restoreLastFolder() {
@@ -288,6 +374,8 @@ function renderVideos(files, restoreFileId) {
   const box = $('yt-files');
   box.innerHTML = '';
   const store = loadStore();
+  $('yt-list-tools').hidden = false;
+  $('yt-search-empty').hidden = true;
   const info = document.createElement('p');
   info.className = 'yt__note';
   info.textContent = pickedFolder.name + ': ' + files.length + ' item(s). Pick a video to upload.';
@@ -299,6 +387,8 @@ function renderVideos(files, restoreFileId) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'yt__file';
+    b.dataset.folder = '1';
+    b.dataset.name = f.name.toLowerCase();
     b.innerHTML = '<span class="radio"></span><span class="yt__fileinfo"><b></b><span>folder</span></span>';
     b.querySelector('b').textContent = f.name;
     b.addEventListener('click', () => openFolder(f));
@@ -306,6 +396,7 @@ function renderVideos(files, restoreFileId) {
   });
 
   const vids = files.filter(f => (f.mimeType || '').startsWith('video/'));
+  currentFolderVideos = vids;
   if (!vids.length) {
     const none = document.createElement('p');
     none.className = 'yt__note';
@@ -319,6 +410,7 @@ function renderVideos(files, restoreFileId) {
     b.type = 'button';
     b.className = 'yt__file';
     b.dataset.fileId = f.id;
+    b.dataset.name = f.name.toLowerCase();
     b.setAttribute('role', 'option');
     b.setAttribute('aria-checked', 'false');
     b.disabled = !!done || uploading;
@@ -345,6 +437,23 @@ function renderVideos(files, restoreFileId) {
     if (match && btn) pickVideo(match, btn);
     else clearLastFile();
   }
+  applySearch();
+}
+
+// filter the rendered folder list by file name; folders hide while a query is active
+function applySearch() {
+  const box = $('yt-files');
+  const empty = $('yt-search-empty');
+  if (!box || !empty) return;
+  const q = ($('yt-search').value || '').trim().toLowerCase();
+  let shown = 0;
+  box.querySelectorAll('.yt__file[data-file-id]').forEach(el => {
+    const match = !q || (el.dataset.name || '').includes(q);
+    el.hidden = !match;
+    if (match) shown++;
+  });
+  box.querySelectorAll('.yt__file[data-folder="1"]').forEach(el => { el.hidden = !!q; });
+  empty.hidden = !(q && shown === 0);
 }
 
 function fmtSize(n) {
@@ -356,6 +465,7 @@ function fmtSize(n) {
 function pickVideo(f, btn) {
   const isNew = !pickedFile || pickedFile.id !== f.id;
   pickedFile = f;
+  lastUploadDone = false;
   saveLast({ fileId: f.id });
   const box = $('yt-files');
   box.querySelectorAll('.yt__file').forEach(el => el.setAttribute('aria-checked', el === btn ? 'true' : 'false'));
@@ -364,12 +474,81 @@ function pickVideo(f, btn) {
     $('yt-title').value = f.name.replace(/\.[^.]+$/, '');
     $('yt-desc').value = '';
   }
+  // summary strip: thumbnail, size/duration, and the current publish plan
+  const sumName = $('yt-summary-name');
+  const sumMeta = $('yt-summary-meta');
+  const sumThumb = $('yt-summary-thumb');
+  if (sumName) sumName.textContent = f.name;
+  if (sumMeta) {
+    const dur = f.videoMediaMetadata && f.videoMediaMetadata.durationMs ? Math.round(f.videoMediaMetadata.durationMs / 1000) + 's' : '';
+    const size = f.size ? fmtSize(+f.size) : '';
+    sumMeta.textContent = [size, dur].filter(Boolean).join(' · ') || 'video';
+  }
+  if (sumThumb) {
+    const src = f.thumbnailLink || '';
+    sumThumb.hidden = !src;
+    if (src) { sumThumb.src = src; sumThumb.onerror = () => { sumThumb.hidden = true; }; }
+  }
   $('yt-upload-error').hidden = true;
   $('yt-done').hidden = true;
+  $('yt-form').hidden = false;
   $('yt-progress').hidden = true;
+  $('yt-upload-cancel').hidden = true;
   $('yt-bar').style.width = '0%';
   $('yt-form-panel').hidden = false;
+  updateSummary();
+  updateSteps();
   $('yt-form-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// live publish plan shown in the summary strip as the form changes
+function updateSummary() {
+  const badge = $('yt-summary-when');
+  if (!badge) return;
+  const when = $('yt-when').value;
+  if (when === 'now') {
+    const p = $('yt-privacy').value;
+    badge.textContent = p === 'public' ? 'Public now' : p === 'unlisted' ? 'Unlisted now' : 'Private now';
+    badge.dataset.tone = 'ok';
+  } else if (when === 'custom') {
+    const value = $('yt-when-at').value;
+    const d = value ? new Date(value) : null;
+    if (d && !isNaN(d.getTime())) {
+      const soon = d.getTime() >= Date.now() + 5 * 60 * 1000;
+      badge.textContent = (soon ? 'Scheduled · ' : 'Too soon · ') + fmtDateTime(d);
+      badge.dataset.tone = soon ? 'ok' : 'warn';
+    } else {
+      badge.textContent = 'Pick a date & time';
+      badge.dataset.tone = 'warn';
+    }
+  } else {
+    const preset = presets.find(p => p.id === $('yt-preset-select').value);
+    if (!preset) { badge.textContent = 'Pick a preset'; badge.dataset.tone = 'warn'; return; }
+    const slot = findNextSlot(preset);
+    badge.textContent = slot ? 'Scheduled · ' + fmtDateTime(slot) : 'No free slot';
+    badge.dataset.tone = slot ? 'ok' : 'warn';
+  }
+}
+
+// move to the next unlocked video in the folder after a successful upload
+async function pickNextAvailable() {
+  const hint = $('yt-next-hint');
+  hint.hidden = true;
+  if (folderLoadPromise) { try { await folderLoadPromise; } catch {} }
+  const store = loadStore();
+  const box = $('yt-files');
+  for (const f of currentFolderVideos) {
+    if (store[f.id]) continue;
+    const btn = Array.from(box.querySelectorAll('.yt__file[data-file-id]')).find(el => el.dataset.fileId === f.id);
+    if (btn && !btn.disabled) {
+      if ($('yt-search').value.trim()) { $('yt-search').value = ''; applySearch(); }
+      pickVideo(f, btn);
+      return;
+    }
+  }
+  hint.textContent = 'No other available videos in this folder. Pick another folder to keep going.';
+  hint.hidden = false;
+  $('yt-pick-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 // ---------- upload ----------
@@ -392,11 +571,37 @@ async function startResumable(meta, size) {
   return loc;
 }
 
-async function uploadFile(file, sessionUrl, onProgress) {
+// read the Drive file as a stream so the download can show progress and be cancelled
+async function downloadDriveBlob(id, onProgress, signal) {
+  const res = await api(driveMediaUrl(id), { signal });
+  const total = Number(res.headers.get('Content-Length')) || 0;
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const blob = await res.blob();
+    onProgress(blob.size, blob.size || total);
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.length) {
+      chunks.push(value);
+      received += value.length;
+      onProgress(received, total);
+    }
+  }
+  const type = res.headers.get('Content-Type') || 'video/mp4';
+  return new Blob(chunks, { type });
+}
+
+async function uploadFile(file, sessionUrl, onProgress, signal) {
   // chunked resumable upload: 8 MB chunks, each PUT with Content-Range
   const CHUNK = 8 * 1024 * 1024;
   let offset = 0;
   while (offset < file.size) {
+    if (signal && signal.aborted) throw new DOMException('Upload cancelled', 'AbortError');
     const end = Math.min(offset + CHUNK, file.size) - 1;
     const slice = file.slice(offset, end + 1);
     const res = await fetch(sessionUrl, {
@@ -406,6 +611,7 @@ async function uploadFile(file, sessionUrl, onProgress) {
         'Content-Range': 'bytes ' + offset + '-' + end + '/' + file.size,
       },
       body: slice,
+      signal,
     });
     if (res.status === 308) { // continue with the next chunk
       offset = end + 1;
@@ -419,7 +625,7 @@ async function uploadFile(file, sessionUrl, onProgress) {
     return await res.json(); // 200/201: the video resource
   }
   onProgress(1);
-  const final = await fetch(sessionUrl, { method: 'PUT', headers: { 'Content-Range': 'bytes */' + file.size } });
+  const final = await fetch(sessionUrl, { method: 'PUT', headers: { 'Content-Range': 'bytes */' + file.size }, signal });
   if (!final.ok) throw new Error('Upload could not be finalized (' + final.status + ').');
   return await final.json();
 }
@@ -429,6 +635,14 @@ function showUploadError(msg) {
   el.hidden = false;
   el.textContent = msg;
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function cancelUpload() {
+  if (!uploading) return;
+  uploadCancelled = true;
+  if (uploadAbort) uploadAbort.abort();
+  $('yt-status').textContent = 'Cancelling...';
+  $('yt-upload-cancel').disabled = true;
 }
 
 async function doUpload(e) {
@@ -457,16 +671,36 @@ async function doUpload(e) {
   }
 
   uploading = true;
+  uploadCancelled = false;
+  lastUploadDone = false;
+  uploadAbort = new AbortController();
+  const signal = uploadAbort.signal;
   const btn = $('yt-upload');
   btn.disabled = true;
   $('yt-progress').hidden = false;
-  $('yt-status').textContent = 'Starting upload session...';
+  $('yt-upload-cancel').hidden = false;
+  $('yt-upload-cancel').disabled = false;
+  $('yt-bar').style.width = '0%';
+  $('yt-status').textContent = 'Starting...';
+  updateSteps();
 
   try {
-    // fetch the whole drive file first: fetch + blob so we can slice it
-    $('yt-status').textContent = 'Downloading from Drive (streaming through this page)...';
-    const media = await api(driveMediaUrl(pickedFile.id));
-    const blob = await media.blob();
+    // stream the Drive file through this page so download progress and cancel work
+    $('yt-status').textContent = 'Connecting to Drive...';
+    const dlStart = Date.now();
+    const blob = await downloadDriveBlob(pickedFile.id, (got, total) => {
+      if (uploadCancelled) return;
+      const elapsed = Math.max(0.5, (Date.now() - dlStart) / 1000);
+      const speed = fmtSpeed(got / elapsed);
+      if (total) {
+        const p = Math.min(1, got / total);
+        $('yt-bar').style.width = Math.round(p * 100) + '%';
+        const eta = fmtEta((total - got) / (got / elapsed));
+        $('yt-status').textContent = 'Downloading from Drive... ' + Math.round(p * 100) + '%' + (speed ? ' · ' + speed : '') + (eta ? ' · ' + eta + ' left' : '');
+      } else {
+        $('yt-status').textContent = 'Downloading from Drive... ' + fmtSize(got) + (speed ? ' · ' + speed : '');
+      }
+    }, signal);
 
     $('yt-status').textContent = 'Starting YouTube upload session...';
     const status = {
@@ -485,13 +719,20 @@ async function doUpload(e) {
     };
     const session = await startResumable(meta, blob.size);
 
+    $('yt-bar').style.width = '0%';
     $('yt-status').textContent = scheduledAt
       ? 'Uploading to YouTube (scheduled for ' + fmtDateTime(scheduledAt) + ')...'
       : 'Uploading to YouTube...';
+    const upStart = Date.now();
     const video = await uploadFile(blob, session, p => {
+      if (uploadCancelled) return;
+      const elapsed = Math.max(0.5, (Date.now() - upStart) / 1000);
+      const sent = p * blob.size;
+      const speed = fmtSpeed(sent / elapsed);
+      const eta = p > 0 ? fmtEta((blob.size - sent) / (sent / elapsed)) : '';
       $('yt-bar').style.width = Math.round(p * 100) + '%';
-      $('yt-status').textContent = (scheduledAt ? 'Uploading scheduled video' : 'Uploading to YouTube') + '... ' + Math.round(p * 100) + '%';
-    });
+      $('yt-status').textContent = (scheduledAt ? 'Uploading scheduled video' : 'Uploading to YouTube') + '... ' + Math.round(p * 100) + '%' + (speed ? ' · ' + speed : '') + (eta && p < 1 ? ' · ' + eta + ' left' : '');
+    }, signal);
 
     // record it so this drive file can never be uploaded twice from this browser
     const store = loadStore();
@@ -501,13 +742,14 @@ async function doUpload(e) {
     store[pickedFile.id] = rec;
     saveStore(store);
 
+    lastUploadDone = true;
     $('yt-bar').style.width = '100%';
-    $('yt-status').textContent = rec.scheduledAt
-      ? 'Scheduled. YouTube will publish it on ' + fmtDateTime(rec.scheduledAt) + '.'
-      : 'Done.';
+    $('yt-progress').hidden = true;
     $('yt-watch').href = 'https://youtu.be/' + video.id;
-    $('yt-done-text').textContent = rec.scheduledAt ? 'Uploaded and scheduled.' : 'Uploaded.';
+    $('yt-done-text').textContent = rec.scheduledAt ? 'Uploaded and scheduled for ' + fmtDateTime(rec.scheduledAt) + '.' : 'Uploaded to YouTube.';
+    $('yt-form').hidden = true;
     $('yt-done').hidden = false;
+    $('yt-next-hint').hidden = true;
 
     // clear the remembered file; a preset stays selected so the next stock video gets the next free slot
     pickedFile = null;
@@ -523,11 +765,20 @@ async function doUpload(e) {
     // refresh the list so the uploaded file shows as locked
     if (pickedFolder && token) openFolder(pickedFolder);
   } catch (err) {
-    showUploadError(err.message);
-    $('yt-status').textContent = 'Upload failed.';
+    if (uploadCancelled || (err && err.name === 'AbortError')) {
+      $('yt-bar').style.width = '0%';
+      $('yt-status').textContent = 'Upload cancelled. The video was not published.';
+    } else {
+      showUploadError(err.message);
+      $('yt-status').textContent = 'Upload failed.';
+    }
   } finally {
     uploading = false;
+    uploadCancelled = false;
+    uploadAbort = null;
     btn.disabled = false;
+    $('yt-upload-cancel').hidden = true;
+    updateSteps();
   }
 }
 
@@ -707,15 +958,23 @@ function findNextSlot(preset) {
 
 function updateSlotPreview() {
   const field = $('yt-preset-field');
-  if (field.hidden) return;
-  const el = $('yt-slot-preview');
-  if (!presets.length) { el.textContent = 'No presets yet. Create one below.'; return; }
-  const preset = presets.find(p => p.id === $('yt-preset-select').value);
-  if (!preset) { el.textContent = 'Pick a preset to see its next free slot.'; return; }
-  const slot = findNextSlot(preset);
-  el.textContent = slot
-    ? 'Next free slot: ' + fmtDateTime(slot) + '. It is assigned when you upload, and slots already in use are skipped.'
-    : 'No free slot found in the next year for this preset.';
+  if (field && !field.hidden) {
+    const el = $('yt-slot-preview');
+    if (!presets.length) {
+      el.textContent = 'No presets yet. Create one below.';
+    } else {
+      const preset = presets.find(p => p.id === $('yt-preset-select').value);
+      if (!preset) {
+        el.textContent = 'Pick a preset to see its next free slot.';
+      } else {
+        const slot = findNextSlot(preset);
+        el.textContent = slot
+          ? 'Next free slot: ' + fmtDateTime(slot) + '. It is assigned when you upload, and slots already in use are skipped.'
+          : 'No free slot found in the next year for this preset.';
+      }
+    }
+  }
+  updateSummary();
 }
 
 // look at the channel's scheduled videos too, so slots set outside myklip are respected
@@ -838,6 +1097,32 @@ function renderTracking() {
     box.appendChild(p);
   }
 
+  // the soonest scheduled upload gets a banner at the top of the tracker
+  const nu = $('yt-nextup');
+  if (nu) {
+    const next = entries
+      .map(v => ({ v, t: v.scheduledAt ? Date.parse(v.scheduledAt) : NaN }))
+      .filter(x => !isNaN(x.t) && x.t > now)
+      .sort((a, b) => a.t - b.t)[0];
+    nu.innerHTML = '';
+    if (next) {
+      const label = document.createElement('span');
+      label.className = 'yt__nextup-label';
+      label.textContent = 'Next up';
+      const name = document.createElement('b');
+      name.textContent = next.v.title || 'Untitled';
+      const when = document.createElement('span');
+      when.className = 'yt__nextup-when';
+      when.textContent = fmtDateTime(next.t) + ' · ' + fmtIn(next.t - now);
+      nu.appendChild(label);
+      nu.appendChild(name);
+      nu.appendChild(when);
+      nu.hidden = false;
+    } else {
+      nu.hidden = true;
+    }
+  }
+
   entries.forEach(v => {
     const scheduledMs = v.scheduledAt ? Date.parse(v.scheduledAt) : NaN;
     const upcoming = !isNaN(scheduledMs) && scheduledMs > now;
@@ -866,7 +1151,7 @@ function renderTracking() {
     const meta = document.createElement('span');
     meta.className = 'yt__track-meta';
     meta.textContent = upcoming
-      ? 'Publishes ' + fmtDateTime(scheduledMs)
+      ? 'Publishes ' + fmtDateTime(scheduledMs) + ' · ' + fmtIn(scheduledMs - now)
       : (!isNaN(scheduledMs) ? 'Scheduled for ' + fmtDateTime(scheduledMs) + ' · uploaded ' + fmtDateTime(v.at) : 'Uploaded ' + fmtDateTime(v.at));
     row.appendChild(head);
     row.appendChild(meta);
@@ -907,12 +1192,34 @@ document.addEventListener('DOMContentLoaded', () => {
   $('yt-cancel').addEventListener('click', () => {
     $('yt-form-panel').hidden = true;
     pickedFile = null;
+    lastUploadDone = false;
     clearLastFile();
+    updateSteps();
   });
   $('yt-when').addEventListener('change', updateScheduleUI);
+  $('yt-privacy').addEventListener('change', updateSummary);
+  $('yt-when-at').addEventListener('input', updateSummary);
   $('yt-preset-select').addEventListener('change', updateSlotPreview);
   $('yt-preset-form').addEventListener('submit', savePresetFromForm);
   $('yt-track-refresh').addEventListener('click', checkTracker);
+  $('yt-search').addEventListener('input', applySearch);
+  $('yt-refresh-folder').addEventListener('click', refreshFolderList);
+  $('yt-upload-cancel').addEventListener('click', cancelUpload);
+  $('yt-next').addEventListener('click', pickNextAvailable);
+  $('yt-next-folder').addEventListener('click', () => {
+    $('yt-form-panel').hidden = true;
+    pickedFile = null;
+    lastUploadDone = false;
+    clearLastFile();
+    updateSteps();
+    openFolderPicker();
+  });
+  $('yt-form').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (!$('yt-upload').disabled) $('yt-form').requestSubmit();
+    }
+  });
 
   renderPresetDays();
   renderPresets();

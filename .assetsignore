@@ -11,3 +11,8 @@ node_modules
 .git
 .DS_Store
 .npmrc
+/worker
+/wrangler.jsonc
+/.wrangler
+.dev.vars*
+.env*

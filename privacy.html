@@ -22,7 +22,7 @@
   <p>Last updated: December 30, 2026</p>
 
   <h2>What myklip does</h2>
-  <p>myklip is a browser-based tool that helps you upload videos stored on your Google Drive to your own YouTube channel. It runs entirely in your browser.</p>
+  <p>myklip is a browser-based tool that helps you upload videos stored on your Google Drive to your own YouTube channel and post videos from Drive to your own TikTok account. The YouTube flow runs entirely in your browser. The TikTok flow uses a small Cloudflare Worker to talk to TikTok's API on your behalf.</p>
 
   <h2>What data we access</h2>
   <p>When you sign in with Google, myklip asks for these permissions:</p>
@@ -31,16 +31,22 @@
     <li><strong>YouTube upload:</strong> to upload the video you selected to your YouTube channel.</li>
     <li><strong>YouTube read-only:</strong> to show the name and thumbnail of your channel while you are logged in.</li>
   </ul>
+  <p>When you connect TikTok, myklip asks for these permissions:</p>
+  <ul>
+    <li><strong>TikTok basic profile:</strong> to show the TikTok account you are posting to.</li>
+    <li><strong>TikTok video publish:</strong> to post the video you confirm to your TikTok account.</li>
+  </ul>
 
   <h2>How we use and store it</h2>
-  <p>myklip does not have a server and does not send your data anywhere except directly to Google's APIs. Your Google access token is kept only in your browser's session storage for the lifetime of the sign-in session and is discarded when you close the tab or the token expires. Video files are streamed from Drive to YouTube through your browser; they are not stored on any myklip server.</p>
-  <p>To prevent accidental duplicate uploads, myklip stores a small record in your browser's local storage mapping a Drive file to the YouTube video it produced. This stays on your device and is not transmitted to us.</p>
+  <p>Your Google access token is kept only in your browser's session storage for the lifetime of the sign-in session and is discarded when you close the tab or the token expires. Video files for YouTube are sent from Drive directly to YouTube through your browser.</p>
+  <p>For TikTok, the myklip Worker exchanges your TikTok login code and refresh token for access tokens using the app's own client secret, which never leaves the Worker. Your TikTok access and refresh tokens are stored in your browser's local storage so you stay connected across visits, and you can remove them with Disconnect TikTok. Video files for TikTok are read from Drive by your browser and forwarded in chunks through the Worker to TikTok's upload URL; the Worker does not store or log the video or your tokens.</p>
+  <p>To prevent accidental duplicate uploads, myklip stores small records in your browser's local storage mapping a Drive file to the YouTube video or TikTok post it produced. This stays on your device and is not transmitted to us.</p>
 
   <h2>Data sharing</h2>
-  <p>We do not sell, rent, or share your data with third parties. Data is exchanged only with Google services you have authorized.</p>
+  <p>We do not sell, rent, or share your data with third parties. Data is exchanged only with Google and TikTok services you have authorized, and with Cloudflare, which hosts the myklip Worker and static site.</p>
 
   <h2>Revoking access</h2>
-  <p>You can revoke myklip's access at any time from your Google Account settings at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, or by clicking Logout inside the app.</p>
+  <p>You can revoke myklip's Google access at any time from your Google Account settings at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, or by clicking Logout inside the app. You can revoke TikTok access from your TikTok settings or by clicking Disconnect TikTok inside the app.</p>
 
   <h2>Contact</h2>
   <p>Questions about this policy: <a href="mailto:hamdandz001@gmail.com">hamdandz001@gmail.com</a></p>
