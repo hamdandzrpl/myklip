@@ -100,6 +100,28 @@ function showAuthError(msg) {
   el.textContent = 'Google login failed: ' + msg + '. Check that this Google account is a test user on the OAuth consent screen and that ' + location.origin + ' is in the authorized origins.';
 }
 
+function updateOverview() {
+  const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const store = loadStore();
+  const now = Date.now();
+  let scheduled = 0;
+  let uploaded = 0;
+  Object.values(store).forEach(v => {
+    if (!v) return;
+    const t = v.scheduledAt ? Date.parse(v.scheduledAt) : NaN;
+    if (!isNaN(t) && t > now) scheduled++;
+    else uploaded++;
+  });
+  set('stat-scheduled', String(scheduled));
+  set('stat-uploaded', String(uploaded));
+  set('stat-presets', String(presets.length));
+  const g = document.getElementById('stat-google');
+  if (g) {
+    g.textContent = token ? 'Connected' : 'Not connected';
+    g.dataset.state = token ? 'on' : 'off';
+  }
+}
+
 function onLoggedIn() {
   $('yt-error').hidden = true;
   $('yt-login').hidden = true;
@@ -109,6 +131,7 @@ function onLoggedIn() {
   $('yt-track-panel').hidden = false;
   $('yt-note').hidden = true;
   $('yt-account').hidden = false;
+  updateOverview();
   fetchChannel();
   renderTracking();
   refreshExternalOccupied(true);
@@ -171,6 +194,7 @@ function logout(expired) {
   $('yt-note').textContent = expired
     ? 'Your Google session expired. Log in again to continue; your last folder and form will come back.'
     : 'Your Google account stays yours: myklip only asks for Drive read access and YouTube upload access.';
+  updateOverview();
 }
 
 // ---------- drive picker (Picker API needs an API key; the simple file dialog needs none) ----------
@@ -557,6 +581,7 @@ function renderPresetSelect() {
 }
 
 function renderPresets() {
+  updateOverview();
   const box = $('yt-preset-list');
   box.innerHTML = '';
   if (!presets.length) {
@@ -788,6 +813,7 @@ function unlockRecord(driveId) {
 }
 
 function renderTracking() {
+  updateOverview();
   const box = $('yt-track-list');
   if (!box) return;
   box.innerHTML = '';
