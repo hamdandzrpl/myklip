@@ -463,7 +463,11 @@
 
           <div class="panel" id="yt-track-panel" hidden>
             <h2>Schedule tracker</h2>
-            <p class="yt__note">Every video you upload or schedule from myklip is tracked here. Upcoming slots already taken on your YouTube channel are checked too, so two uploads do not land on the same time.</p>
+            <p class="yt__note">Every video you upload or schedule from myklip is tracked here. Upcoming slots already taken on your YouTube channel are checked too, so two uploads do not land on the same time. If you delete a video on YouTube, it is unlocked automatically on the next check, or unlock it by hand.</p>
+            <div class="yt__row">
+              <button class="btn" type="button" id="yt-track-refresh">Check YouTube</button>
+              <span class="yt__note" id="yt-track-refresh-note"></span>
+            </div>
             <div class="yt__files" id="yt-track-list"></div>
             <p class="yt__note" id="yt-external-note" hidden></p>
           </div>

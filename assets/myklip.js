@@ -112,7 +112,12 @@ function onLoggedIn() {
   fetchChannel();
   renderTracking();
   refreshExternalOccupied(true);
-  restoreLastFolder();
+  // drop records for videos that were deleted on YouTube, then reopen the remembered folder
+  (async () => {
+    await reconcileStore();
+    renderTracking();
+    await restoreLastFolder();
+  })();
 }
 
 async function api(path, opts = {}) {
@@ -722,6 +727,66 @@ async function refreshExternalOccupied(force) {
 
 // ---------- schedule tracker ----------
 
+// ask YouTube which recorded videos still exist; a video deleted on YouTube unlocks its
+// Drive file again so it can be uploaded once more. returns true when a record was removed.
+async function reconcileStore() {
+  const store = loadStore();
+  const ids = Array.from(new Set(Object.values(store).map(v => v && v.videoId).filter(Boolean)));
+  if (!ids.length || !token) return false;
+  try {
+    const alive = new Set();
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const r = await api('https://www.googleapis.com/youtube/v3/videos?part=id&id=' + encodeURIComponent(chunk.join(',')));
+      const data = await r.json();
+      (data.items || []).forEach(v => { if (v.id) alive.add(v.id); });
+    }
+    const fresh = loadStore();
+    let changed = false;
+    Object.keys(fresh).forEach(driveId => {
+      const vid = fresh[driveId] && fresh[driveId].videoId;
+      if (vid && !alive.has(vid)) { delete fresh[driveId]; changed = true; }
+    });
+    if (changed) saveStore(fresh);
+    return changed;
+  } catch (e) {
+    // network or quota error: leave the local records untouched
+    return false;
+  }
+}
+
+function refreshFolderList() {
+  if (!pickedFolder || uploading) return;
+  openFolder(pickedFolder, pickedFile ? pickedFile.id : null);
+}
+
+async function checkTracker() {
+  const btn = $('yt-track-refresh');
+  const note = $('yt-track-refresh-note');
+  btn.disabled = true;
+  note.textContent = 'Checking YouTube...';
+  try {
+    const changed = await reconcileStore();
+    await refreshExternalOccupied(true);
+    renderTracking();
+    refreshFolderList();
+    note.textContent = changed
+      ? 'A video that no longer exists on YouTube was unlocked.'
+      : 'Everything in the tracker still exists on YouTube.';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function unlockRecord(driveId) {
+  const store = loadStore();
+  if (!store[driveId]) return;
+  delete store[driveId];
+  saveStore(store);
+  renderTracking();
+  refreshFolderList();
+}
+
 function renderTracking() {
   const box = $('yt-track-list');
   if (!box) return;
@@ -759,8 +824,18 @@ function renderTracking() {
     const tag = document.createElement('span');
     tag.className = 'yt__tag' + (upcoming ? '' : ' yt__tag--done');
     tag.textContent = upcoming ? 'scheduled' : 'uploaded';
+    const actions = document.createElement('span');
+    actions.className = 'yt__track-actions';
+    const unlock = document.createElement('button');
+    unlock.type = 'button';
+    unlock.className = 'btn';
+    unlock.textContent = 'Unlock';
+    unlock.title = 'Remove this record so the Drive file can be uploaded again';
+    unlock.addEventListener('click', () => unlockRecord(v.driveId));
+    actions.appendChild(unlock);
     head.appendChild(title);
     head.appendChild(tag);
+    head.appendChild(actions);
 
     const meta = document.createElement('span');
     meta.className = 'yt__track-meta';
@@ -811,6 +886,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('yt-when').addEventListener('change', updateScheduleUI);
   $('yt-preset-select').addEventListener('change', updateSlotPreview);
   $('yt-preset-form').addEventListener('submit', savePresetFromForm);
+  $('yt-track-refresh').addEventListener('click', checkTracker);
 
   renderPresetDays();
   renderPresets();
