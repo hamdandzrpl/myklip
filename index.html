@@ -223,10 +223,26 @@
   .yt__form { display: grid; gap: var(--s-4); width: 100%; }
   .yt__field { display: grid; gap: var(--s-1); }
   .yt__field label { font-size: var(--t-label); font-weight: 500; color: var(--muted); }
-  .yt__field input[type="text"], .yt__field textarea, .yt__field select {
+  .yt__field input[type="text"], .yt__field input[type="time"], .yt__field input[type="datetime-local"], .yt__field textarea, .yt__field select {
     font: inherit; font-size: var(--t-small); color: var(--ink); background: var(--p-bg);
     border: 1px solid var(--shell-line); border-radius: var(--r-md); padding: 10px var(--s-3); width: 100%;
   }
+  .yt__field input:disabled, .yt__field select:disabled { opacity: .55; }
+  .yt__check { width: 20px; height: 20px; flex: none; border-radius: 5px; border: 1.5px solid var(--muted); display: grid; place-items: center; color: transparent; }
+  .yt__check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--p-accent-ink); }
+  .yt__check[aria-checked="true"]::after { content: ""; width: 5px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+  .yt__days { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+  .yt__day { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-small); color: var(--ink); border: 1px solid var(--shell-line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  .yt__day input { accent-color: var(--accent); }
+  .yt__track { display: grid; gap: 2px; padding: var(--s-3); border: 1px solid var(--shell-line); border-radius: var(--r-md); font-size: var(--t-small); width: 100%; }
+  .yt__track-head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
+  .yt__track-head b { font-weight: 500; }
+  .yt__track-meta { font-size: var(--t-label); color: var(--muted); }
+  .yt__track a { color: var(--accent); }
+  .yt__track--failed { border-color: color-mix(in oklab, #b3261e 40%, var(--shell-line)); }
+  .yt__track-actions { margin-left: auto; display: flex; gap: var(--s-2); }
+  .yt__track .btn { min-height: 32px; padding: 0 var(--s-3); font-size: var(--t-label); }
+  .yt__times { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--s-2); }
   .yt__field textarea { resize: vertical; min-height: 72px; }
   .yt__field input:focus, .yt__field textarea:focus, .yt__field select:focus { outline: 2px solid color-mix(in oklab, var(--accent) 45%, transparent); outline-offset: 1px; border-color: var(--accent); }
   .yt__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-4); }
@@ -324,7 +340,7 @@
         <header class="page-head">
           <p class="t-label">Tool</p>
           <h1>Drive to YouTube</h1>
-          <p>Login with your Google account, pick a folder on your Drive, choose a video, and myklip uploads it straight to your channel.</p>
+          <p>Login with your Google account, pick a folder on your Drive, choose a video, and myklip uploads it straight to your channel, now or on a YouTube schedule.</p>
         </header>
         <div class="yt">
           <div class="panel">
@@ -360,12 +376,16 @@
           <div class="panel" id="yt-form-panel" hidden>
             <h2>Upload <span id="yt-file-title"></span></h2>
             <form class="yt__form" id="yt-form">
+              <div class="yt__field">
+                <label for="yt-title">Title</label>
+                <input type="text" id="yt-title" maxlength="100" required>
+              </div>
+              <div class="yt__field">
+                <label for="yt-desc">Description</label>
+                <textarea id="yt-desc" maxlength="5000"></textarea>
+              </div>
               <div class="yt__grid">
-                <div class="yt__field">
-                  <label for="yt-title">Title</label>
-                  <input type="text" id="yt-title" maxlength="100" required>
-                </div>
-                <div class="yt__field">
+                <div class="yt__field" id="yt-privacy-field">
                   <label for="yt-privacy">Visibility</label>
                   <select id="yt-privacy">
                     <option value="public">Public</option>
@@ -373,11 +393,25 @@
                     <option value="private" selected>Private</option>
                   </select>
                 </div>
+                <div class="yt__field">
+                  <label for="yt-when">Publish</label>
+                  <select id="yt-when">
+                    <option value="now" selected>Now, using the visibility</option>
+                    <option value="custom">Schedule a date &amp; time</option>
+                    <option value="preset">Use an automation preset</option>
+                  </select>
+                </div>
               </div>
-              <div class="yt__field">
-                <label for="yt-desc">Description</label>
-                <textarea id="yt-desc" maxlength="5000"></textarea>
+              <div class="yt__field" id="yt-when-field" hidden>
+                <label for="yt-when-at">Publish at (your local time)</label>
+                <input type="datetime-local" id="yt-when-at">
               </div>
+              <div class="yt__field" id="yt-preset-field" hidden>
+                <label for="yt-preset-select">Preset</label>
+                <select id="yt-preset-select"></select>
+                <span class="yt__note" id="yt-slot-preview"></span>
+              </div>
+              <p class="yt__note" id="yt-schedule-note" hidden>Scheduled videos upload as Private and YouTube makes them public automatically at the chosen time. For a preset, the next free slot from now is picked and slots already used by another video are skipped.</p>
               <div class="yt__row">
                 <button class="btn btn--primary" type="submit" id="yt-upload">
                   <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 13V3.5M5 7l4-3.5L13 7"/></svg>
@@ -391,10 +425,47 @@
               <p class="yt__status" id="yt-status"></p>
             </div>
             <p class="yt__done" id="yt-done" hidden>
-              Uploaded. <a id="yt-watch" target="_blank" rel="noopener">Watch on YouTube</a>
+              <span id="yt-done-text">Uploaded.</span> <a id="yt-watch" target="_blank" rel="noopener">Watch on YouTube</a>
             </p>
             <p class="yt__error" id="yt-upload-error" hidden></p>
-            <p class="yt__note">Uploading streams the file from Drive through this page to YouTube. Keep this tab open until the progress bar finishes. Videos from unaudited apps land as private first, so check the channel for the final state.</p>
+            <p class="yt__note">Uploading streams the file from Drive through this page to YouTube. Keep this tab open until the progress bar finishes. Videos from unaudited apps land as private first, and a scheduled video may stay private past its publish time until the app is verified by Google.</p>
+          </div>
+
+          <div class="panel" id="yt-presets-panel" hidden>
+            <h2>Automation presets</h2>
+            <p class="yt__note">A preset is a set of weekdays and up to 3 upload times. When you upload with a preset, myklip picks the next free slot from now and skips slots that another video already uses, so you can keep a stock of videos and post them on a schedule.</p>
+            <form class="yt__form" id="yt-preset-form">
+              <div class="yt__grid">
+                <div class="yt__field">
+                  <label for="yt-preset-name">Preset name</label>
+                  <input type="text" id="yt-preset-name" maxlength="40" placeholder="Daily stock uploads" required>
+                </div>
+                <div class="yt__field">
+                  <label>Days</label>
+                  <div class="yt__days" id="yt-preset-days"></div>
+                </div>
+              </div>
+              <div class="yt__field">
+                <label>Times (up to 3 per day, your local time)</label>
+                <div class="yt__times">
+                  <input type="time" id="yt-preset-t1" required aria-label="Time 1">
+                  <input type="time" id="yt-preset-t2" aria-label="Time 2 (optional)">
+                  <input type="time" id="yt-preset-t3" aria-label="Time 3 (optional)">
+                </div>
+              </div>
+              <p class="yt__error" id="yt-preset-error" hidden></p>
+              <div class="yt__row">
+                <button class="btn btn--primary" type="submit">Save preset</button>
+              </div>
+            </form>
+            <div class="yt__files" id="yt-preset-list"></div>
+          </div>
+
+          <div class="panel" id="yt-track-panel" hidden>
+            <h2>Schedule tracker</h2>
+            <p class="yt__note">Every video you upload or schedule from myklip is tracked here. Upcoming slots already taken on your YouTube channel are checked too, so two uploads do not land on the same time.</p>
+            <div class="yt__files" id="yt-track-list"></div>
+            <p class="yt__note" id="yt-external-note" hidden></p>
           </div>
         </div>
       </section>
@@ -452,8 +523,12 @@
         document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
       });
       crumb.textContent = names[tab.id];
+      try { localStorage.setItem('myklip-tab', tab.id); } catch {}
       if (focus) tab.focus();
     };
+    let savedTab = null;
+    try { savedTab = localStorage.getItem('myklip-tab'); } catch {}
+    select(tabs.find(t => t.id === savedTab) || tabs[0], false);
     tabs.forEach(tab => {
       tab.addEventListener('click', () => select(tab, false));
       tab.addEventListener('keydown', e => {

@@ -7,7 +7,7 @@ const GOOGLE_CLIENT_ID = '676629696237-td8sdflsi4r5h0erk05guv7q2sqf627f.apps.goo
 // matching the authorized redirect uri registered in google cloud console.
 const CALLBACK_PATH = '/oauth2callback.html';
 
-// the origin the app is served from. in production this is the pages/workers url, which
+// the origin the app is served from. in production this is the workers url, which
 // must also be listed under authorized javascript origins in google cloud console.
 const APP_ORIGIN = location.origin;
 
@@ -18,18 +18,51 @@ const SCOPES = [
   'https://www.googleapis.com/auth/youtube.readonly',
 ].join(' ');
 
-// uploaded registry: drive file id -> { videoId, title, at }, kept locally so the same
-// drive file can never be sent twice from this browser
+// uploaded registry: drive file id -> { videoId, title, at, scheduledAt? }, kept locally
+// so the same drive file can never be sent twice from this browser
 const STORE_KEY = 'myklip-uploaded';
 const loadStore = () => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } };
-const saveStore = s => localStorage.setItem(STORE_KEY, JSON.stringify(s));
+const saveStore = s => { try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch {} };
+
+// last picked folder + file, so a refresh reopens the same folder and form
+const LAST_KEY = 'myklip-last';
+const loadLast = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY)) || {}; } catch { return {}; } };
+const saveLast = patch => { try { localStorage.setItem(LAST_KEY, JSON.stringify(Object.assign(loadLast(), patch))); } catch {} };
+function clearLastFile() {
+  const last = loadLast();
+  if (!last.folder) return;
+  try { localStorage.setItem(LAST_KEY, JSON.stringify({ folder: last.folder })); } catch {}
+}
+
+// automation presets: [{ id, name, days: [0..6], times: ['HH:MM', ...] }]
+const PRESET_KEY = 'myklip-presets';
+const loadPresets = () => { try { const p = JSON.parse(localStorage.getItem(PRESET_KEY)); return Array.isArray(p) ? p : []; } catch { return []; } };
+const savePresets = () => { try { localStorage.setItem(PRESET_KEY, JSON.stringify(presets)); } catch {} };
+
+const TOKEN_KEY = 'myklip-token';
+const SCHEDULE_LEAD_MS = 15 * 60 * 1000; // a scheduled time must be at least this far ahead
+
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 let token = null;          // { access_token, expires_at }
-let pickedFolder = null;   // { id, name, files: [] }
+let pickedFolder = null;   // { id, name }
 let pickedFile = null;
 let uploading = false;
+let presets = loadPresets();
+let externalOccupied = []; // publishAt timestamps of videos scheduled on the channel
+let externalFetchedAt = 0;
 
 const $ = id => document.getElementById(id);
+
+function fmtDateTime(value) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString(undefined, {
+    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+}
 
 // ---------- auth (pure OAuth implicit flow, no gsi script) ----------
 
@@ -42,7 +75,6 @@ window.addEventListener('message', ev => {
   onLoggedIn();
 });
 
-const TOKEN_KEY = 'myklip-token';
 function setToken(accessToken, expiresInSec) {
   token = { access_token: accessToken, expires_at: Date.now() + expiresInSec * 1000 };
   try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token)); } catch {}
@@ -73,9 +105,14 @@ function onLoggedIn() {
   $('yt-login').hidden = true;
   $('yt-logout').hidden = false;
   $('yt-pick-panel').hidden = false;
+  $('yt-presets-panel').hidden = false;
+  $('yt-track-panel').hidden = false;
   $('yt-note').hidden = true;
   $('yt-account').hidden = false;
   fetchChannel();
+  renderTracking();
+  refreshExternalOccupied(true);
+  restoreLastFolder();
 }
 
 async function api(path, opts = {}) {
@@ -114,18 +151,25 @@ function logout(expired) {
   clearToken();
   pickedFolder = null;
   pickedFile = null;
+  // a real logout forgets the folder; an expired token keeps it for the next login
+  if (!expired) { try { localStorage.removeItem(LAST_KEY); } catch {} }
+  externalOccupied = [];
+  externalFetchedAt = 0;
   $('yt-login').hidden = false;
   $('yt-logout').hidden = true;
   $('yt-pick-panel').hidden = true;
   $('yt-form-panel').hidden = true;
+  $('yt-presets-panel').hidden = true;
+  $('yt-track-panel').hidden = true;
   $('yt-account').hidden = true;
   $('yt-note').hidden = false;
-  $('yt-note').textContent = 'Your Google account stays yours: myklip only asks for Drive read access and YouTube upload access.';
+  $('yt-note').textContent = expired
+    ? 'Your Google session expired. Log in again to continue; your last folder and form will come back.'
+    : 'Your Google account stays yours: myklip only asks for Drive read access and YouTube upload access.';
 }
 
 // ---------- drive picker (Picker API needs an API key; the simple file dialog needs none) ----------
-// simplest reliable path: google picker via the picker API requires an API key, so we
-// list the drive root and folders ourselves instead. pick a folder, list its videos.
+// list the drive root and folders ourselves. pick a folder, list its videos.
 
 async function listDrive(q, orderBy = 'folder,name') {
   const params = new URLSearchParams({
@@ -142,8 +186,17 @@ async function listDrive(q, orderBy = 'folder,name') {
 
 async function openFolderPicker() {
   // start from My Drive: list folders
-  const folders = await listDrive("mimeType = 'application/vnd.google-apps.folder' and trashed = false", 'name');
-  renderFolderList(folders);
+  try {
+    const folders = await listDrive("mimeType = 'application/vnd.google-apps.folder' and trashed = false", 'name');
+    renderFolderList(folders);
+  } catch (e) {
+    const box = $('yt-files');
+    box.innerHTML = '';
+    const info = document.createElement('p');
+    info.className = 'yt__note';
+    info.textContent = 'Could not open Drive: ' + e.message;
+    box.appendChild(info);
+  }
 }
 
 function renderFolderList(folders) {
@@ -172,8 +225,16 @@ function renderFolderList(folders) {
   box.appendChild(root);
 }
 
-async function openFolder(folder) {
+// restoreFileId is passed when reopening a remembered folder after a refresh.
+// when it is undefined the user picked this folder by hand, so the old selection is dropped.
+async function openFolder(folder, restoreFileId) {
   pickedFolder = { id: folder.id, name: folder.name };
+  if (restoreFileId === undefined) {
+    restoreFileId = null;
+    saveLast({ folder: pickedFolder, fileId: null });
+  } else {
+    saveLast({ folder: pickedFolder, fileId: restoreFileId });
+  }
   const box = $('yt-files');
   box.innerHTML = '';
   const info = document.createElement('p');
@@ -182,13 +243,19 @@ async function openFolder(folder) {
   box.appendChild(info);
   try {
     const files = await listDrive("'" + folder.id + "' in parents and trashed = false", 'folder,name');
-    renderVideos(files);
+    renderVideos(files, restoreFileId);
   } catch (e) {
     info.textContent = 'Could not list the folder: ' + e.message;
   }
 }
 
-function renderVideos(files) {
+async function restoreLastFolder() {
+  const last = loadLast();
+  if (!last.folder || !last.folder.id) return;
+  await openFolder(last.folder, last.fileId || null);
+}
+
+function renderVideos(files, restoreFileId) {
   const box = $('yt-files');
   box.innerHTML = '';
   const store = loadStore();
@@ -218,9 +285,11 @@ function renderVideos(files) {
   }
   vids.forEach(f => {
     const done = store[f.id];
+    const pending = done && done.scheduledAt && Date.parse(done.scheduledAt) > Date.now();
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'yt__file';
+    b.dataset.fileId = f.id;
     b.setAttribute('role', 'option');
     b.setAttribute('aria-checked', 'false');
     b.disabled = !!done || uploading;
@@ -228,7 +297,7 @@ function renderVideos(files) {
       '<span class="radio"></span>' +
       '<img class="yt__thumb" alt="" loading="lazy">' +
       '<span class="yt__fileinfo"><b></b><span></span></span>' +
-      (done ? '<span class="yt__tag yt__tag--done">uploaded</span>' : '');
+      (done ? '<span class="yt__tag yt__tag--done">' + (pending ? 'scheduled' : 'uploaded') + '</span>' : '');
     b.querySelector('b').textContent = f.name;
     const dur = f.videoMediaMetadata && f.videoMediaMetadata.durationMs ? Math.round(f.videoMediaMetadata.durationMs / 1000) + 's' : '';
     const size = f.size ? fmtSize(+f.size) : '';
@@ -239,6 +308,14 @@ function renderVideos(files) {
     if (!done) b.addEventListener('click', () => pickVideo(f, b));
     box.appendChild(b);
   });
+
+  // bring back the video that was selected before a refresh
+  if (restoreFileId) {
+    const match = vids.find(f => f.id === restoreFileId && !store[f.id]);
+    const btn = match && Array.from(box.querySelectorAll('.yt__file')).find(el => el.dataset.fileId === restoreFileId);
+    if (match && btn) pickVideo(match, btn);
+    else clearLastFile();
+  }
 }
 
 function fmtSize(n) {
@@ -248,11 +325,20 @@ function fmtSize(n) {
 }
 
 function pickVideo(f, btn) {
+  const isNew = !pickedFile || pickedFile.id !== f.id;
   pickedFile = f;
+  saveLast({ fileId: f.id });
   const box = $('yt-files');
   box.querySelectorAll('.yt__file').forEach(el => el.setAttribute('aria-checked', el === btn ? 'true' : 'false'));
   $('yt-file-title').textContent = f.name;
-  if (!$('yt-title').value) $('yt-title').value = f.name.replace(/\.[^.]+$/, '');
+  if (isNew) {
+    $('yt-title').value = f.name.replace(/\.[^.]+$/, '');
+    $('yt-desc').value = '';
+  }
+  $('yt-upload-error').hidden = true;
+  $('yt-done').hidden = true;
+  $('yt-progress').hidden = true;
+  $('yt-bar').style.width = '0%';
   $('yt-form-panel').hidden = false;
   $('yt-form-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -309,14 +395,41 @@ async function uploadFile(file, sessionUrl, onProgress) {
   return await final.json();
 }
 
+function showUploadError(msg) {
+  const el = $('yt-upload-error');
+  el.hidden = false;
+  el.textContent = msg;
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
 async function doUpload(e) {
   e.preventDefault();
   if (!pickedFile || uploading) return;
+  $('yt-upload-error').hidden = true;
+  $('yt-done').hidden = true;
+
+  // figure out when the video should go live before touching Drive
+  const when = $('yt-when').value;
+  let scheduledAt = null;
+  if (when === 'custom') {
+    const value = $('yt-when-at').value;
+    if (!value) return showUploadError('Pick the date and time to publish.');
+    const t = new Date(value);
+    if (isNaN(t.getTime())) return showUploadError('That date and time is not valid.');
+    if (t.getTime() < Date.now() + 5 * 60 * 1000) return showUploadError('Pick a time at least 5 minutes from now.');
+    scheduledAt = t;
+  } else if (when === 'preset') {
+    const preset = presets.find(p => p.id === $('yt-preset-select').value);
+    if (!preset) return showUploadError('Pick an automation preset first, or create one below.');
+    await refreshExternalOccupied();
+    const slot = findNextSlot(preset);
+    if (!slot) return showUploadError('No free slot found in the next year for this preset.');
+    scheduledAt = slot;
+  }
+
   uploading = true;
   const btn = $('yt-upload');
   btn.disabled = true;
-  $('yt-upload-error').hidden = true;
-  $('yt-done').hidden = true;
   $('yt-progress').hidden = false;
   $('yt-status').textContent = 'Starting upload session...';
 
@@ -327,44 +440,359 @@ async function doUpload(e) {
     const blob = await media.blob();
 
     $('yt-status').textContent = 'Starting YouTube upload session...';
+    const status = {
+      // YouTube requires a scheduled video to be uploaded as private with publishAt set
+      privacyStatus: scheduledAt ? 'private' : $('yt-privacy').value,
+      selfDeclaredMadeForKids: false,
+    };
+    if (scheduledAt) status.publishAt = scheduledAt.toISOString();
     const meta = {
       snippet: {
         title: $('yt-title').value || pickedFile.name,
         description: $('yt-desc').value,
         categoryId: '22',
       },
-      status: {
-        privacyStatus: $('yt-privacy').value,
-        selfDeclaredMadeForKids: false,
-      },
+      status,
     };
     const session = await startResumable(meta, blob.size);
 
-    $('yt-status').textContent = 'Uploading to YouTube...';
+    $('yt-status').textContent = scheduledAt
+      ? 'Uploading to YouTube (scheduled for ' + fmtDateTime(scheduledAt) + ')...'
+      : 'Uploading to YouTube...';
     const video = await uploadFile(blob, session, p => {
       $('yt-bar').style.width = Math.round(p * 100) + '%';
-      $('yt-status').textContent = 'Uploading to YouTube... ' + Math.round(p * 100) + '%';
+      $('yt-status').textContent = (scheduledAt ? 'Uploading scheduled video' : 'Uploading to YouTube') + '... ' + Math.round(p * 100) + '%';
     });
 
     // record it so this drive file can never be uploaded twice from this browser
     const store = loadStore();
-    store[pickedFile.id] = { videoId: video.id, title: meta.snippet.title, at: new Date().toISOString() };
+    const rec = { videoId: video.id, title: meta.snippet.title, at: new Date().toISOString() };
+    const publishAt = (video.status && video.status.publishAt) || (scheduledAt ? scheduledAt.toISOString() : null);
+    if (publishAt) rec.scheduledAt = publishAt;
+    store[pickedFile.id] = rec;
     saveStore(store);
 
     $('yt-bar').style.width = '100%';
-    $('yt-status').textContent = 'Done.';
+    $('yt-status').textContent = rec.scheduledAt
+      ? 'Scheduled. YouTube will publish it on ' + fmtDateTime(rec.scheduledAt) + '.'
+      : 'Done.';
     $('yt-watch').href = 'https://youtu.be/' + video.id;
+    $('yt-done-text').textContent = rec.scheduledAt ? 'Uploaded and scheduled.' : 'Uploaded.';
     $('yt-done').hidden = false;
+
+    // clear the remembered file; a preset stays selected so the next stock video gets the next free slot
+    pickedFile = null;
+    clearLastFile();
+    if ($('yt-when').value === 'custom') {
+      $('yt-when').value = 'now';
+      $('yt-when-at').value = '';
+      updateScheduleUI();
+    }
+    renderTracking();
+    externalFetchedAt = 0;
+
     // refresh the list so the uploaded file shows as locked
-    if (pickedFolder) openFolder(pickedFolder);
+    if (pickedFolder && token) openFolder(pickedFolder);
   } catch (err) {
-    const el = $('yt-upload-error');
-    el.hidden = false;
-    el.textContent = err.message;
+    showUploadError(err.message);
     $('yt-status').textContent = 'Upload failed.';
   } finally {
     uploading = false;
     btn.disabled = false;
+  }
+}
+
+// ---------- automation presets + slot finding ----------
+
+function presetDaysLabel(days) {
+  if (!days || !days.length) return 'no days';
+  if (days.length === 7) return 'every day';
+  return DAY_ORDER.filter(d => days.includes(d)).map(d => DAY_NAMES[d]).join(', ');
+}
+
+function renderPresetDays() {
+  const box = $('yt-preset-days');
+  box.innerHTML = '';
+  DAY_ORDER.forEach(d => {
+    const label = document.createElement('label');
+    label.className = 'yt__day';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = String(d);
+    cb.checked = true;
+    cb.dataset.day = DAY_NAMES[d];
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(' ' + DAY_NAMES[d]));
+    box.appendChild(label);
+  });
+}
+
+function renderPresetSelect() {
+  const sel = $('yt-preset-select');
+  const current = sel.value;
+  sel.innerHTML = '';
+  if (!presets.length) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = 'No presets yet — create one below';
+    sel.appendChild(o);
+  } else {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Choose a preset...';
+    sel.appendChild(placeholder);
+    presets.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = p.name + ' · ' + presetDaysLabel(p.days) + ' · ' + p.times.join(', ');
+      sel.appendChild(o);
+    });
+    if (presets.some(p => p.id === current)) sel.value = current;
+  }
+}
+
+function renderPresets() {
+  const box = $('yt-preset-list');
+  box.innerHTML = '';
+  if (!presets.length) {
+    const p = document.createElement('p');
+    p.className = 'yt__note';
+    p.textContent = 'No presets yet. Example: every day at 19:00, 21:00 and 02:00.';
+    box.appendChild(p);
+    return;
+  }
+  presets.forEach(preset => {
+    const row = document.createElement('div');
+    row.className = 'yt__track';
+    const head = document.createElement('div');
+    head.className = 'yt__track-head';
+    const name = document.createElement('b');
+    name.textContent = preset.name;
+    const meta = document.createElement('span');
+    meta.className = 'yt__track-meta';
+    meta.textContent = presetDaysLabel(preset.days) + ' · ' + preset.times.join(', ');
+    const actions = document.createElement('span');
+    actions.className = 'yt__track-actions';
+    const useBtn = document.createElement('button');
+    useBtn.type = 'button';
+    useBtn.className = 'btn btn--primary';
+    useBtn.textContent = 'Use';
+    useBtn.addEventListener('click', () => {
+      $('yt-when').value = 'preset';
+      renderPresetSelect();
+      $('yt-preset-select').value = preset.id;
+      updateScheduleUI();
+      ($('yt-form-panel').hidden ? $('yt-presets-panel') : $('yt-form-panel')).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => {
+      presets = presets.filter(p => p.id !== preset.id);
+      savePresets();
+      renderPresets();
+      renderPresetSelect();
+      updateSlotPreview();
+    });
+    actions.appendChild(useBtn);
+    actions.appendChild(delBtn);
+    head.appendChild(name);
+    head.appendChild(meta);
+    head.appendChild(actions);
+    row.appendChild(head);
+    box.appendChild(row);
+  });
+}
+
+function savePresetFromForm(e) {
+  e.preventDefault();
+  const err = $('yt-preset-error');
+  err.hidden = true;
+  const name = $('yt-preset-name').value.trim();
+  const days = Array.from($('yt-preset-days').querySelectorAll('input:checked')).map(i => Number(i.value));
+  const rawTimes = ['yt-preset-t1', 'yt-preset-t2', 'yt-preset-t3'].map(id => $(id).value).filter(Boolean);
+  const times = Array.from(new Set(rawTimes)).sort();
+  let msg = '';
+  if (!name) msg = 'Give the preset a name.';
+  else if (!days.length) msg = 'Pick at least one day.';
+  else if (!times.length) msg = 'Pick at least one time (time 1).';
+  if (msg) { err.textContent = msg; err.hidden = false; return; }
+
+  presets.push({ id: 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, days, times });
+  savePresets();
+  $('yt-preset-name').value = '';
+  $('yt-preset-t2').value = '';
+  $('yt-preset-t3').value = '';
+  renderPresets();
+  renderPresetSelect();
+  updateSlotPreview();
+}
+
+function updateScheduleUI() {
+  const when = $('yt-when').value;
+  $('yt-privacy-field').hidden = when !== 'now';
+  $('yt-when-field').hidden = when !== 'custom';
+  $('yt-preset-field').hidden = when !== 'preset';
+  $('yt-schedule-note').hidden = when === 'now';
+  updateSlotPreview();
+}
+
+function occupiedTimestamps() {
+  const list = externalOccupied.slice();
+  const store = loadStore();
+  Object.values(store).forEach(v => {
+    if (!v.scheduledAt) return;
+    const t = Date.parse(v.scheduledAt);
+    if (!isNaN(t)) list.push(t);
+  });
+  return list;
+}
+
+// the next free slot for a preset from now forward, skipping minutes already taken
+function findNextSlot(preset) {
+  const earliest = Date.now() + SCHEDULE_LEAD_MS;
+  const taken = new Set(occupiedTimestamps().map(t => Math.floor(t / 60000)));
+  const times = preset.times
+    .map(t => { const parts = t.split(':').map(Number); return parts[0] * 60 + parts[1]; })
+    .filter(n => !isNaN(n))
+    .sort((a, b) => a - b);
+  if (!times.length || !preset.days || !preset.days.length) return null;
+  const base = new Date(earliest);
+  base.setHours(0, 0, 0, 0);
+  for (let d = 0; d < 366; d++) {
+    const day = new Date(base);
+    day.setDate(base.getDate() + d);
+    if (!preset.days.includes(day.getDay())) continue;
+    for (const mins of times) {
+      const slot = new Date(day);
+      slot.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+      if (slot.getTime() < earliest) continue;
+      if (taken.has(Math.floor(slot.getTime() / 60000))) continue;
+      return slot;
+    }
+  }
+  return null;
+}
+
+function updateSlotPreview() {
+  const field = $('yt-preset-field');
+  if (field.hidden) return;
+  const el = $('yt-slot-preview');
+  if (!presets.length) { el.textContent = 'No presets yet. Create one below.'; return; }
+  const preset = presets.find(p => p.id === $('yt-preset-select').value);
+  if (!preset) { el.textContent = 'Pick a preset to see its next free slot.'; return; }
+  const slot = findNextSlot(preset);
+  el.textContent = slot
+    ? 'Next free slot: ' + fmtDateTime(slot) + '. It is assigned when you upload, and slots already in use are skipped.'
+    : 'No free slot found in the next year for this preset.';
+}
+
+// look at the channel's scheduled videos too, so slots set outside myklip are respected
+async function refreshExternalOccupied(force) {
+  if (!token) return;
+  if (!force && Date.now() - externalFetchedAt < 60000) return;
+  try {
+    const r1 = await api('https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true');
+    const ch = ((await r1.json()).items || [])[0];
+    const uploads = ch && ch.contentDetails && ch.contentDetails.relatedPlaylists && ch.contentDetails.relatedPlaylists.uploads;
+    if (uploads) {
+      const r2 = await api('https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=' + encodeURIComponent(uploads));
+      const ids = ((await r2.json()).items || []).map(i => i.contentDetails && i.contentDetails.videoId).filter(Boolean);
+      if (ids.length) {
+        const r3 = await api('https://www.googleapis.com/youtube/v3/videos?part=status&id=' + encodeURIComponent(ids.join(',')));
+        externalOccupied = ((await r3.json()).items || [])
+          .map(v => v.status && v.status.publishAt)
+          .filter(Boolean)
+          .map(t => Date.parse(t))
+          .filter(t => !isNaN(t) && t > Date.now());
+      } else {
+        externalOccupied = [];
+      }
+    } else {
+      externalOccupied = [];
+    }
+    externalFetchedAt = Date.now();
+  } catch (e) {
+    // keep whatever we had; local tracking still works without the network call
+  }
+  updateSlotPreview();
+  renderTracking();
+}
+
+// ---------- schedule tracker ----------
+
+function renderTracking() {
+  const box = $('yt-track-list');
+  if (!box) return;
+  box.innerHTML = '';
+  const store = loadStore();
+  const now = Date.now();
+  const entries = Object.keys(store).map(driveId => Object.assign({ driveId }, store[driveId]));
+  entries.sort((a, b) => {
+    const ta = a.scheduledAt ? Date.parse(a.scheduledAt) : NaN;
+    const tb = b.scheduledAt ? Date.parse(b.scheduledAt) : NaN;
+    const ua = !isNaN(ta) && ta > now;
+    const ub = !isNaN(tb) && tb > now;
+    if (ua !== ub) return ua ? -1 : 1;
+    const va = !isNaN(ta) ? ta : Date.parse(a.at) || 0;
+    const vb = !isNaN(tb) ? tb : Date.parse(b.at) || 0;
+    return ua ? va - vb : vb - va;
+  });
+
+  if (!entries.length) {
+    const p = document.createElement('p');
+    p.className = 'yt__note';
+    p.textContent = 'Nothing tracked yet. Upload or schedule a video and it will show up here.';
+    box.appendChild(p);
+  }
+
+  entries.forEach(v => {
+    const scheduledMs = v.scheduledAt ? Date.parse(v.scheduledAt) : NaN;
+    const upcoming = !isNaN(scheduledMs) && scheduledMs > now;
+    const row = document.createElement('div');
+    row.className = 'yt__track';
+    const head = document.createElement('div');
+    head.className = 'yt__track-head';
+    const title = document.createElement('b');
+    title.textContent = v.title || 'Untitled';
+    const tag = document.createElement('span');
+    tag.className = 'yt__tag' + (upcoming ? '' : ' yt__tag--done');
+    tag.textContent = upcoming ? 'scheduled' : 'uploaded';
+    head.appendChild(title);
+    head.appendChild(tag);
+
+    const meta = document.createElement('span');
+    meta.className = 'yt__track-meta';
+    meta.textContent = upcoming
+      ? 'Publishes ' + fmtDateTime(scheduledMs)
+      : (!isNaN(scheduledMs) ? 'Scheduled for ' + fmtDateTime(scheduledMs) + ' · uploaded ' + fmtDateTime(v.at) : 'Uploaded ' + fmtDateTime(v.at));
+    row.appendChild(head);
+    row.appendChild(meta);
+
+    if (v.videoId) {
+      const a = document.createElement('a');
+      a.href = 'https://youtu.be/' + v.videoId;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.textContent = 'Open on YouTube';
+      row.appendChild(a);
+    }
+    box.appendChild(row);
+  });
+
+  // show upcoming slots that exist on YouTube but not in this browser's tracker
+  const localSlots = new Set(entries.filter(v => v.scheduledAt).map(v => Math.floor(Date.parse(v.scheduledAt) / 60000)));
+  const extra = externalOccupied
+    .filter(t => t > now && !localSlots.has(Math.floor(t / 60000)))
+    .sort((a, b) => a - b);
+  const note = $('yt-external-note');
+  if (extra.length) {
+    note.hidden = false;
+    note.textContent = 'Also scheduled on your YouTube channel: ' + extra.slice(0, 10).map(fmtDateTime).join(' · ') + (extra.length > 10 ? ' …' : '');
+  } else {
+    note.hidden = true;
+    note.textContent = '';
   }
 }
 
@@ -375,7 +803,21 @@ document.addEventListener('DOMContentLoaded', () => {
   $('yt-logout').addEventListener('click', () => logout(false));
   $('yt-pick').addEventListener('click', openFolderPicker);
   $('yt-form').addEventListener('submit', doUpload);
-  $('yt-cancel').addEventListener('click', () => { $('yt-form-panel').hidden = true; pickedFile = null; });
+  $('yt-cancel').addEventListener('click', () => {
+    $('yt-form-panel').hidden = true;
+    pickedFile = null;
+    clearLastFile();
+  });
+  $('yt-when').addEventListener('change', updateScheduleUI);
+  $('yt-preset-select').addEventListener('change', updateSlotPreview);
+  $('yt-preset-form').addEventListener('submit', savePresetFromForm);
+
+  renderPresetDays();
+  renderPresets();
+  renderPresetSelect();
+  updateScheduleUI();
+  renderTracking();
+
   // restore a token saved by sessionStorage so a refresh in the same tab stays logged in
   try {
     const saved = JSON.parse(sessionStorage.getItem(TOKEN_KEY));
