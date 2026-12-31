@@ -473,7 +473,7 @@ function pickVideo(f, btn) {
   if (isNew) {
     $('yt-title').value = f.name.replace(/\.[^.]+$/, '');
     $('yt-desc').value = '';
-    $('yt-tags').value = '';
+    clearTags();
   }
   // summary strip: thumbnail, size/duration, and the current publish plan
   const sumName = $('yt-summary-name');
@@ -638,18 +638,104 @@ function showUploadError(msg) {
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-function parseTags(value) {
-  const seen = new Set();
-  const out = [];
-  String(value || '').split(',').forEach(part => {
-    const tag = part.trim();
-    if (!tag) return;
-    const key = tag.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(tag);
+// tag chips, YouTube-style: Enter or comma turns the text into a chip instead of submitting
+let tagList = [];
+const TAG_MAX_CHARS = 500;
+
+function tagCharsTotal(extra) {
+  const parts = extra ? tagList.concat(extra) : tagList;
+  return parts.reduce((sum, t) => sum + t.length, 0) + Math.max(0, parts.length - 1);
+}
+
+function renderTags() {
+  const box = $('yt-tag-chips');
+  const count = $('yt-tags-count');
+  if (!box) return;
+  box.innerHTML = '';
+  tagList.forEach((tag, i) => {
+    const chip = document.createElement('span');
+    chip.className = 'yt__tagchip';
+    const label = document.createElement('span');
+    label.textContent = tag;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '\u00d7';
+    btn.title = 'Remove tag';
+    btn.setAttribute('aria-label', 'Remove tag ' + tag);
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      tagList.splice(i, 1);
+      renderTags();
+      $('yt-tags-input').focus();
+    });
+    chip.appendChild(label);
+    chip.appendChild(btn);
+    box.appendChild(chip);
   });
-  return out;
+  if (count) {
+    const total = tagCharsTotal();
+    count.textContent = total + '/' + TAG_MAX_CHARS + (tagList.length ? ' \u00b7 ' + tagList.length + ' tag' + (tagList.length > 1 ? 's' : '') : '');
+    count.dataset.over = total > TAG_MAX_CHARS ? 'true' : '';
+  }
+}
+
+function addTag(raw) {
+  const tag = String(raw || '').trim();
+  if (!tag) return;
+  if (tagList.some(t => t.toLowerCase() === tag.toLowerCase())) return;
+  tagList.push(tag);
+  renderTags();
+}
+
+function commitTagInput() {
+  const input = $('yt-tags-input');
+  if (!input) return;
+  String(input.value || '').split(',').forEach(part => addTag(part));
+  input.value = '';
+  renderTags();
+}
+
+function clearTags() {
+  tagList = [];
+  const input = $('yt-tags-input');
+  if (input) input.value = '';
+  renderTags();
+}
+
+function wireTagInput() {
+  const input = $('yt-tags-input');
+  const box = $('yt-tags-box');
+  if (!input || !box) return;
+  box.addEventListener('click', () => input.focus());
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ',') {
+      // Enter here makes a chip, never submits the upload form
+      e.preventDefault();
+      e.stopPropagation();
+      commitTagInput();
+    } else if (e.key === 'Backspace' && !input.value && tagList.length) {
+      e.preventDefault();
+      tagList.pop();
+      renderTags();
+    }
+  });
+  input.addEventListener('paste', e => {
+    const text = (e.clipboardData || window.clipboardData).getData('text');
+    if (!text) return;
+    e.preventDefault();
+    commitTagInput();
+    text.split(/[,\n]/).forEach(part => addTag(part));
+    input.focus();
+  });
+  input.addEventListener('blur', commitTagInput);
+  input.addEventListener('input', () => {
+    const count = $('yt-tags-count');
+    if (!count) return;
+    const total = tagCharsTotal(input.value.trim() || null);
+    count.textContent = total + '/' + TAG_MAX_CHARS;
+    count.dataset.over = total > TAG_MAX_CHARS ? 'true' : '';
+  });
+  renderTags();
 }
 
 // comments and embedding can only be set after the upload; a failure here does not undo the upload
@@ -745,8 +831,10 @@ async function doUpload(e) {
     }, signal);
 
     $('yt-status').textContent = 'Starting YouTube upload session...';
-    const tags = parseTags($('yt-tags').value);
-    if (tags.length > 60) return showUploadError('Too many tags. Use at most 60.');
+    commitTagInput();
+    if (tagList.length > 60) return showUploadError('Too many tags. Use at most 60.');
+    if (tagCharsTotal() > TAG_MAX_CHARS) return showUploadError('Tags are too long. YouTube allows ' + TAG_MAX_CHARS + ' characters in total, including commas.');
+    const tags = tagList.slice();
     const status = {
       // YouTube requires a scheduled video to be uploaded as private with publishAt set
       privacyStatus: scheduledAt ? 'private' : $('yt-privacy').value,
@@ -1271,6 +1359,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  wireTagInput();
   renderPresetDays();
   renderPresets();
   renderPresetSelect();
