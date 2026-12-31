@@ -670,7 +670,7 @@ function findSidecarFor(video) {
   if (!stem) return null;
   const match = currentFolderFiles.find(f => {
     const name = String(f.name || '');
-    const isText = /\.(md|markdown|txt|text)$/i.test(name) || f.mimeType === 'text/markdown' || f.mimeType === 'text/plain';
+    const isText = /\.(md|markdown|txt|text)$/i.test(name) || f.mimeType === 'text/markdown' || f.mimeType === 'text/plain' || f.mimeType === 'application/vnd.google-apps.document';
     return isText && name.replace(/\.[^.]+$/, '').toLowerCase() === stem;
   });
   return match || null;
@@ -786,10 +786,22 @@ function hideSidecarBanner() {
   if (el) el.hidden = true;
 }
 
-function loadTextFile(file, token) {
-  return fetch('https://www.googleapis.com/drive/v3/files/' + file.id + '?alt=media', {
-    headers: { Authorization: 'Bearer ' + token },
-  }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+async function loadTextFile(file, token) {
+  const base = 'https://www.googleapis.com/drive/v3/files/' + file.id;
+  // Google Docs editors files (Docs/Sheets/Slides) cannot be downloaded with alt=media; export as plain text
+  const isGoogleDoc = String(file.mimeType || '').startsWith('application/vnd.google-apps.');
+  const url = isGoogleDoc
+    ? base + '/export?mimeType=' + encodeURIComponent('text/plain')
+    : base + '?alt=media';
+  const r = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  if (!r.ok) {
+    let reason = '';
+    try { const j = await r.json(); reason = (j.error && j.error.message) || ''; } catch {}
+    const err = new Error(reason || ('HTTP ' + r.status));
+    err.status = r.status;
+    throw err;
+  }
+  return r.text();
 }
 
 // read the sidecar (if any) for a picked video and apply its settings
@@ -1558,7 +1570,7 @@ function savePresetFromForm(e) {
 
 function updateScheduleUI() {
   const when = $('yt-when').value;
-  $('yt-privacy-field').hidden = when !== 'now';
+  // the visibility select now always stays visible; only the schedule inputs toggle
   $('yt-when-field').hidden = when !== 'custom';
   $('yt-preset-field').hidden = when !== 'preset';
   $('yt-schedule-note').hidden = when === 'now';
