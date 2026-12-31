@@ -1,0 +1,15 @@
+{
+  "title": "3D cutaway of a fiber optic cable",
+  "description": "How light travels through fiber optics, explained with a 3D cutaway animation.\n\nWatch the full series: https://example.com",
+  "tags": ["fiber optics", "total internal reflection", "optics science", "light bending in glass", "science explained"],
+  "visibility": "public",
+  "category": "Education",
+  "license": "standard",
+  "video_language": "en",
+  "title_language": "en",
+  "made_for_kids": false,
+  "embeddable": true,
+  "comments": true,
+  "publish_at": "2026-06-01 19:00",
+  "remember": true
+}

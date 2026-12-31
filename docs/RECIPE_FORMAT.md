@@ -1,17 +1,18 @@
-# myklip sidecar recipes (`.md` / `.txt`)
+# myklip sidecar recipes (`.md` / `.txt` / `.json`)
 
 A sidecar recipe lets an agent (or you) pre-fill **every** upload setting in Drive, so the
-myklip form is already complete when the video is picked.
+myklip form is already complete when the video is picked. Two formats work: `key: value`
+text (markdown or plain text) and JSON.
 
 ## How myklip finds it
 
 1. The recipe lives in the **same Drive folder** as the video.
-2. Any of these extensions works: `.md`, `.markdown`, `.txt`, `.text`.
+2. Any of these extensions works: `.md`, `.markdown`, `.txt`, `.text`, `.json`, or a Google Docs file.
 3. The file name must match the video's name **without** its extension:
 
    | video           | recipe it finds             |
    | --------------- | --------------------------- |
-   | `clip-01.mp4`   | `clip-01.md`, `clip-01.txt` |
+   | `clip-01.mp4`   | `clip-01.md`, `clip-01.txt`, `clip-01.json` |
    | `promo.MOV`     | `promo.md`, `promo.txt`     |
    | `video final.mp4` | `video final.md`          |
 
@@ -21,6 +22,49 @@ myklip form is already complete when the video is picked.
 5. File size limit: 256 KB per recipe.
 
 ## File format
+
+myklip tries **JSON first**, then falls back to `key: value` lines. Either works in a
+`.md` / `.txt` file; a `.json` file is always JSON.
+
+### Option 1: JSON
+
+A JSON object. Keys use the canonical names below; `snake_case`, `kebab-case` and spaces
+are all accepted (`video_language` = `video-language` = `video language`). A nested
+`video`, `settings`, `setting`, `config` or `recipe` wrapper is unwrapped automatically.
+
+````json
+{
+  "title": "3D cutaway of a fiber optic cable",
+  "description": "How light travels through fiber optics.\n\nWatch the full series: https://example.com",
+  "tags": ["fiber optics", "total internal reflection", "optics science"],
+  "visibility": "public",
+  "category": "Education",
+  "license": "standard",
+  "video_language": "en",
+  "title_language": "en",
+  "made_for_kids": false,
+  "embeddable": true,
+  "comments": true,
+  "publish_at": "2026-06-01T19:00:00+07:00",
+  "preset": "Daily stock",
+  "remember": true
+}
+````
+
+Inside a `.md` file, JSON must be the whole content, or wrapped in one fenced block:
+
+````md
+```json
+{ "title": "3D cutaway", "visibility": "public" }
+```
+````
+
+JSON notes:
+- `description` is a normal JSON string; write newlines as `\n` (no indentation rules).
+- `tags` is an array of strings (a comma separated string still works).
+- Booleans are `true` / `false`.
+
+### Option 2: `key: value` lines
 
 One `key: value` per line. Keys are case-insensitive, `-`, `_` and spaces are
 interchangeable (`Publish-At` = `publish_at` = `publish at`).
@@ -130,11 +174,11 @@ scheduling ahead of time.
 
 When an agent writes a recipe:
 
-1. Put the file next to the video, same base name, `.md` for markdown or `.txt` for plain text.
-2. Start with `title:` — it is the only required key in practice (otherwise the file name is used).
-3. Escape nothing; write `key: value` lines top to bottom.
-4. Multi-line description → `description: |` with the content indented by two spaces.
-5. Tags → comma separated on one line.
+1. Put the file next to the video, same base name. Use `.md` with `key: value` lines, or `.json` when the description has many paragraphs and line breaks.
+2. Start with `title` — it is the only required key in practice (otherwise the file name is used).
+3. Text format: escape nothing, write `key: value` lines top to bottom.
+4. Multi-line description in text format → `description: |` with the content indented by two spaces. In JSON → `\n` inside the string.
+5. Tags → comma separated on one line (text) or a string array (JSON).
 6. Dates → `YYYY-MM-DD HH:MM` in local time, or full ISO 8601 with offset.
 7. Verify the category name is one of the YouTube categories listed in the example below.
 

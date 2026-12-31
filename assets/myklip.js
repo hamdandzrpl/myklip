@@ -882,7 +882,43 @@ async function maybeApplyRecipe(video) {
 const RECIPE_HELP_HTML = `
   <h3>Automatic settings from a .md or .txt file</h3>
   <p>Put a text file in the same Drive folder as the video, with the same name: <code>clip.mp4</code> pairs with <code>clip.md</code> or <code>clip.txt</code>. When you pick the video, myklip reads the file and fills in every setting it knows. Nothing is uploaded until you press Upload to YouTube, and the banner above the form has an Undo button.</p>
-  <p>Format: one <code>key: value</code> per line. Keys are not case sensitive. <code>#</code> headings and lines starting with <code>#</code>, <code>//</code> or <code>;</code> are ignored. Values can be written in English or Indonesian.</p>
+  <p>Format: either a JSON object (<code>.json</code>, or a <code>.md</code> holding JSON), or one <code>key: value</code> per line. Keys are not case sensitive. <code>#</code> headings and lines starting with <code>#</code>, <code>//</code> or <code>;</code> are ignored. Values can be written in English or Indonesian.</p>
+  <pre>// JSON (a .json file, or JSON inside a .md file)
+{
+  "title": "3D cutaway of a fiber optic cable",
+  "description": "How light travels through fiber optics...",
+  "tags": ["fiber optics", "total internal reflection", "optics science"],
+  "visibility": "public",
+  "category": "Education",
+  "license": "standard",
+  "video_language": "en",
+  "title_language": "en",
+  "made_for_kids": false,
+  "embeddable": true,
+  "comments": true,
+  "publish_at": "2026-06-01T19:00:00+07:00",
+  "preset": "Daily stock",
+  "remember": true
+}
+
+// key: value (works in .md / .txt)
+title: 3D cutaway of a fiber optic cable
+description: |
+  How light travels through fiber optics,
+  explained with a 3D cutaway animation.
+
+  Watch the full series: https://example.com
+tags: fiber optics, total internal reflection, optics science
+visibility: public
+category: Education
+license: standard
+video language: English
+title language: English
+made for kids: no
+embeddable: yes
+comments: yes
+publish at: 2026-06-01 19:00
+preset: Daily stock</pre>
   <pre>title: 3D cutaway of a fiber optic cable
 description: |
   How light travels through fiber optics,
