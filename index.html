@@ -604,6 +604,15 @@
     display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;
   }
   .yt__check input[type="checkbox"] { accent-color: var(--accent); }
+  .yt__more > .yt__grid + .yt__grid,
+  .yt__more > .yt__grid + .yt__check { margin-top: 0; }
+  .yt__more > .yt__check { padding: 12px; }
+  .yt__more-head { margin: 0; padding: 12px 12px 6px; font-size: 12px; font-weight: 600; color: var(--ink); border-top: 1px solid var(--shell-line-soft); }
+  .yt__more .yt__grid + .yt__more-head { border-top: 0; }
+  .yt__more-note { margin: 0; padding: 0 12px 8px; font-size: 11.5px; line-height: 1.45; color: var(--muted); max-width: none; }
+  .yt__remember { align-items: flex-start; }
+  .yt__remember input { margin-top: 2px; }
+  .yt__remember .yt__field-hint { display: block; margin-top: 1px; }
 
   /* folder search + refresh */
   .yt__tools { display: flex; gap: 8px; align-items: center; }
@@ -902,7 +911,60 @@
                       <input type="checkbox" id="yt-embeddable" checked>
                       <span>Allow embedding</span>
                     </label>
+                    <label class="yt__check">
+                      <input type="checkbox" id="yt-comment-enabled" checked>
+                      <span>Allow comments</span>
+                    </label>
                   </div>
+                  <p class="yt__more-head">Video language &amp; title language</p>
+                  <p class="yt__note yt__more-note">Video language describes the spoken audio. Title language is the language of your title and description; leave both unset to let YouTube detect it.</p>
+                  <div class="yt__grid">
+                    <div class="yt__field">
+                      <label for="yt-lang">Video language</label>
+                      <select id="yt-lang">
+                        <option value="" selected>Choose</option>
+                        <option value="id">Indonesian</option>
+                        <option value="en">English</option>
+                        <option value="ms">Malay</option>
+                        <option value="ar">Arabic</option>
+                        <option value="de">German</option>
+                        <option value="es">Spanish</option>
+                        <option value="fr">French</option>
+                        <option value="hi">Hindi</option>
+                        <option value="ja">Japanese</option>
+                        <option value="ko">Korean</option>
+                        <option value="pt">Portuguese</option>
+                        <option value="th">Thai</option>
+                        <option value="vi">Vietnamese</option>
+                        <option value="zh">Chinese</option>
+                      </select>
+                    </div>
+                    <div class="yt__field">
+                      <label for="yt-lang-title">Title &amp; description language</label>
+                      <select id="yt-lang-title">
+                        <option value="" selected>Choose</option>
+                        <option value="id">Indonesian</option>
+                        <option value="en">English</option>
+                        <option value="ms">Malay</option>
+                        <option value="ar">Arabic</option>
+                        <option value="de">German</option>
+                        <option value="es">Spanish</option>
+                        <option value="fr">French</option>
+                        <option value="hi">Hindi</option>
+                        <option value="ja">Japanese</option>
+                        <option value="ko">Korean</option>
+                        <option value="pt">Portuguese</option>
+                        <option value="th">Thai</option>
+                        <option value="vi">Vietnamese</option>
+                        <option value="zh">Chinese</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p class="yt__more-head">Remember settings</p>
+                  <label class="yt__check yt__remember">
+                    <input type="checkbox" id="yt-remember-settings" checked>
+                    <span>Use these settings for my next videos <span class="yt__field-hint">(visibility, category, language, license, preset; title, description, tags and schedule date always start fresh)</span></span>
+                  </label>
                 </details>
                 <div class="yt__row yt__actions" id="yt-form-actions">
                   <button class="btn btn--primary" type="submit" id="yt-upload">

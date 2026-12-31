@@ -738,8 +738,32 @@ function wireTagInput() {
   renderTags();
 }
 
-// comments and embedding can only be set after the upload; a failure here does not undo the upload
-async function applyExtraSettings(videoId) {
+// title/description localization plus comments and embedding can only be set after the upload;
+// a failure here does not undo the upload
+async function applyExtraSettings(videoId, meta) {
+  if (meta && meta.snippet && meta.snippet.defaultLanguage && meta.snippet.defaultAudioLanguage) {
+    try {
+      const lang = meta.snippet.defaultLanguage;
+      await api('https://www.googleapis.com/youtube/v3/videos?part=snippet', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify({
+          id: videoId,
+          snippet: {
+            title: meta.snippet.title,
+            description: meta.snippet.description,
+            categoryId: meta.snippet.categoryId,
+            tags: meta.snippet.tags,
+            defaultLanguage: lang,
+            defaultAudioLanguage: meta.snippet.defaultAudioLanguage,
+            localizations: {
+              [lang]: { title: meta.snippet.title, description: meta.snippet.description },
+            },
+          },
+        }),
+      });
+    } catch (_) {}
+  }
   const allowComments = $('yt-comment-enabled').checked;
   const embeddable = $('yt-embeddable').checked;
   const threads = await api('https://www.googleapis.com/youtube/v3/commentThreads?part=id&videoId=' + encodeURIComponent(videoId));
@@ -763,6 +787,80 @@ async function applyExtraSettings(videoId) {
       }),
     });
   }
+}
+
+// settings that carry over from one upload to the next, so only title/description/tags need typing
+const SETTINGS_KEY = 'myklip-settings';
+
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; }
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(collectSettings())); } catch {}
+}
+function hasSelectValue(id, value) {
+  const el = $(id);
+  if (!el) return false;
+  return Array.from(el.options || []).some(o => o.value === value);
+}
+function setSelectValue(id, value) {
+  if (value === undefined || value === null) return;
+  if (hasSelectValue(id, String(value))) $(id).value = String(value);
+}
+function setCheck(id, value) {
+  const el = $(id);
+  if (el && typeof value === 'boolean') el.checked = value;
+}
+
+// snapshot of everything reusable; title, description, tags and the schedule date are deliberately left out
+function collectSettings() {
+  return {
+    privacy: $('yt-privacy').value,
+    category: $('yt-category').value,
+    license: $('yt-license').value,
+    lang: $('yt-lang').value,
+    langTitle: $('yt-lang-title').value,
+    madeForKids: $('yt-made-for-kids').checked,
+    embeddable: $('yt-embeddable').checked,
+    commentEnabled: $('yt-comment-enabled').checked,
+    when: $('yt-when').value === 'now' || $('yt-when').value === 'preset' ? $('yt-when').value : 'now',
+    presetId: $('yt-preset-select').value,
+    remember: $('yt-remember-settings').checked,
+  };
+}
+
+function applyRememberedSettings() {
+  const s = loadSettings();
+  if (s.remember === false) {
+    $('yt-remember-settings').checked = false;
+    return;
+  }
+  $('yt-remember-settings').checked = s.remember !== false;
+  setSelectValue('yt-privacy', s.privacy);
+  setSelectValue('yt-category', s.category);
+  setSelectValue('yt-license', s.license);
+  setSelectValue('yt-lang', s.lang);
+  setSelectValue('yt-lang-title', s.langTitle);
+  setCheck('yt-made-for-kids', s.madeForKids);
+  setCheck('yt-embeddable', s.embeddable);
+  setCheck('yt-comment-enabled', s.commentEnabled);
+  if (s.when === 'preset') {
+    renderPresetSelect();
+    if (s.presetId && presets.some(p => p.id === s.presetId)) {
+      $('yt-when').value = 'preset';
+      $('yt-preset-select').value = s.presetId;
+    }
+  } else if (s.when === 'now') {
+    $('yt-when').value = 'now';
+  }
+  updateScheduleUI();
+  updateSummary();
+}
+
+// saving while the form is still open keeps the state of the checkboxes for next time
+function persistSettingsOnChange() {
+  if (!$('yt-remember-settings') || !$('yt-remember-settings').checked) return;
+  saveSettings();
 }
 
 function cancelUpload() {
@@ -852,6 +950,11 @@ async function doUpload(e) {
     };
     const license = $('yt-license').value;
     if (license !== 'youtube') meta.snippet.license = license;
+    // language hints: the title/description language is always sent when set; the spoken audio one only alongside it
+    const titleLang = $('yt-lang-title').value;
+    const videoLang = $('yt-lang').value;
+    if (titleLang) meta.snippet.defaultLanguage = titleLang;
+    if (titleLang && videoLang) meta.snippet.defaultAudioLanguage = videoLang;
     const session = await startResumable(meta, blob.size);
 
     $('yt-bar').style.width = '0%';
@@ -876,6 +979,7 @@ async function doUpload(e) {
     if (publishAt) rec.scheduledAt = publishAt;
     store[pickedFile.id] = rec;
     saveStore(store);
+    saveSettings();
 
     lastUploadDone = true;
     $('yt-bar').style.width = '100%';
@@ -887,7 +991,7 @@ async function doUpload(e) {
     $('yt-next-hint').hidden = true;
 
     // set comments/embedding after upload (best effort: does not undo a successful upload)
-    try { await applyExtraSettings(video.id); } catch (_) {}
+    try { await applyExtraSettings(video.id, meta); } catch (_) {}
 
     // clear the remembered file; a preset stays selected so the next stock video gets the next free slot
     pickedFile = null;
@@ -1335,7 +1439,13 @@ document.addEventListener('DOMContentLoaded', () => {
     updateSteps();
   });
   $('yt-when').addEventListener('change', updateScheduleUI);
-  $('yt-privacy').addEventListener('change', updateSummary);
+  $('yt-privacy').addEventListener('change', () => { updateSummary(); persistSettingsOnChange(); });
+  ['yt-category', 'yt-license', 'yt-lang', 'yt-lang-title'].forEach(id => {
+    $(id).addEventListener('change', persistSettingsOnChange);
+  });
+  ['yt-made-for-kids', 'yt-embeddable', 'yt-comment-enabled'].forEach(id => {
+    $(id).addEventListener('change', persistSettingsOnChange);
+  });
   $('yt-when-at').addEventListener('input', updateSummary);
   $('yt-preset-select').addEventListener('change', updateSlotPreview);
   $('yt-preset-form').addEventListener('submit', savePresetFromForm);
@@ -1363,6 +1473,11 @@ document.addEventListener('DOMContentLoaded', () => {
   renderPresetDays();
   renderPresets();
   renderPresetSelect();
+  applyRememberedSettings();
+  $('yt-remember-settings').addEventListener('change', e => {
+    if (e.target.checked) saveSettings();
+    else { try { localStorage.removeItem(SETTINGS_KEY); } catch {} }
+  });
   updateScheduleUI();
   renderTracking();
 
