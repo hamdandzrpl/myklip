@@ -560,6 +560,23 @@
   .yt__tag[data-tone="ok"] { color: var(--p-ok); border-color: color-mix(in oklab, var(--p-ok) 35%, transparent); background: color-mix(in oklab, var(--p-ok) 8%, transparent); }
   .yt__tag[data-tone="warn"] { color: #8a5a00; border-color: color-mix(in oklab, #d97706 35%, transparent); background: color-mix(in oklab, #f59e0b 12%, transparent); }
   :root[data-theme="dark"] .yt__tag[data-tone="warn"] { color: #fcd34d; }
+  .yt__field-hint { font-size: 11px; color: var(--muted); line-height: 1.35; }
+  .yt__more { border: 1px solid var(--shell-line-soft); border-radius: 10px; overflow: hidden; }
+  .yt__more summary {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer;
+    font-size: 13px; font-weight: 500; color: var(--ink); list-style: none;
+  }
+  .yt__more summary::before {
+    content: "▸"; font-size: 11px; color: var(--muted); transition: transform var(--m-out) var(--ease);
+  }
+  .yt__more[open] summary::before { transform: rotate(90deg); }
+  .yt__more[open] summary { border-bottom: 1px solid var(--shell-line-soft); }
+  .yt__more > .yt__field { padding: 12px; }
+  .yt__more > .yt__grid { padding: 0 12px 12px; }
+  .yt__check {
+    display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;
+  }
+  .yt__check input[type="checkbox"] { accent-color: var(--accent); }
 
   /* folder search + refresh */
   .yt__tools { display: flex; gap: 8px; align-items: center; }
@@ -771,13 +788,19 @@
                 <div class="yt__field">
                   <label for="yt-title">Title</label>
                   <input type="text" id="yt-title" maxlength="100" required>
+                  <span class="yt__field-hint">The title viewers see on YouTube. Keep it short and searchable.</span>
                 </div>
                 <div class="yt__field">
                   <label for="yt-desc">Description</label>
                   <textarea id="yt-desc" maxlength="5000"></textarea>
                 </div>
                 <div class="yt__grid">
-                  <div class="yt__field" id="yt-privacy-field">
+                  <div class="yt__field">
+                    <label for="yt-tags">Tags</label>
+                    <input type="text" id="yt-tags" placeholder="one tag, another tag">
+                    <span class="yt__field-hint">Separate tags with commas. These help YouTube find your video.</span>
+                  </div>
+                  <div class="yt__field">
                     <label for="yt-privacy">Visibility</label>
                     <select id="yt-privacy">
                       <option value="public">Public</option>
@@ -804,6 +827,50 @@
                   <span class="yt__note" id="yt-slot-preview"></span>
                 </div>
                 <p class="yt__note" id="yt-schedule-note" hidden>Scheduled videos upload as Private and YouTube makes them public automatically at the chosen time. For a preset, the next free slot from now is picked and slots already used by another video are skipped.</p>
+                <details class="yt__more" id="yt-more-field">
+                  <summary>More options</summary>
+                  <div class="yt__grid">
+                    <div class="yt__field">
+                      <label for="yt-category">Category</label>
+                      <select id="yt-category">
+                        <option value="22" selected>People &amp; Blogs</option>
+                        <option value="27">Education</option>
+                        <option value="24">Entertainment</option>
+                        <option value="10">Music</option>
+                        <option value="23">Comedy</option>
+                        <option value="20">Gaming</option>
+                        <option value="26">Howto &amp; Style</option>
+                        <option value="28">Science &amp; Technology</option>
+                        <option value="17">Sports</option>
+                        <option value="19">Travel &amp; Events</option>
+                        <option value="15">Pets &amp; Animals</option>
+                        <option value="25">News &amp; Politics</option>
+                        <option value="29">Nonprofits &amp; Activism</option>
+                        <option value="1">Film &amp; Animation</option>
+                        <option value="2">Autos &amp; Vehicles</option>
+                        <option value="21">Videoblogging</option>
+                        <option value="30">Movies</option>
+                      </select>
+                    </div>
+                    <div class="yt__field">
+                      <label for="yt-license">License</label>
+                      <select id="yt-license">
+                        <option value="youtube" selected>Standard YouTube license</option>
+                        <option value="creativeCommon">Creative Commons</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="yt__grid">
+                    <label class="yt__check">
+                      <input type="checkbox" id="yt-made-for-kids">
+                      <span>Made for kids</span>
+                    </label>
+                    <label class="yt__check">
+                      <input type="checkbox" id="yt-embeddable" checked>
+                      <span>Allow embedding</span>
+                    </label>
+                  </div>
+                </details>
                 <div class="yt__row yt__actions" id="yt-form-actions">
                   <button class="btn btn--primary" type="submit" id="yt-upload">
                     <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M9 13V3.5M5 7l4-3.5L13 7"/></svg>

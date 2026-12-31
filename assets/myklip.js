@@ -473,6 +473,7 @@ function pickVideo(f, btn) {
   if (isNew) {
     $('yt-title').value = f.name.replace(/\.[^.]+$/, '');
     $('yt-desc').value = '';
+    $('yt-tags').value = '';
   }
   // summary strip: thumbnail, size/duration, and the current publish plan
   const sumName = $('yt-summary-name');
@@ -637,6 +638,47 @@ function showUploadError(msg) {
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+function parseTags(value) {
+  const seen = new Set();
+  const out = [];
+  String(value || '').split(',').forEach(part => {
+    const tag = part.trim();
+    if (!tag) return;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(tag);
+  });
+  return out;
+}
+
+// comments and embedding can only be set after the upload; a failure here does not undo the upload
+async function applyExtraSettings(videoId) {
+  const allowComments = $('yt-comment-enabled').checked;
+  const embeddable = $('yt-embeddable').checked;
+  const threads = await api('https://www.googleapis.com/youtube/v3/commentThreads?part=id&videoId=' + encodeURIComponent(videoId));
+  const thread = ((await threads.json()).items || [])[0];
+  const r1 = await api('https://www.googleapis.com/youtube/v3/videos?part=status', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+    body: JSON.stringify({
+      id: videoId,
+      status: { embeddable, selfDeclaredMadeForKids: $('yt-made-for-kids').checked },
+    }),
+  });
+  await r1.json();
+  if (thread && thread.id) {
+    await api('https://www.googleapis.com/youtube/v3/comments/setModerationStatus', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({
+        id: thread.id,
+        moderationStatus: allowComments ? 'published' : 'heldForReview',
+      }),
+    });
+  }
+}
+
 function cancelUpload() {
   if (!uploading) return;
   uploadCancelled = true;
@@ -703,20 +745,25 @@ async function doUpload(e) {
     }, signal);
 
     $('yt-status').textContent = 'Starting YouTube upload session...';
+    const tags = parseTags($('yt-tags').value);
+    if (tags.length > 60) return showUploadError('Too many tags. Use at most 60.');
     const status = {
       // YouTube requires a scheduled video to be uploaded as private with publishAt set
       privacyStatus: scheduledAt ? 'private' : $('yt-privacy').value,
-      selfDeclaredMadeForKids: false,
+      selfDeclaredMadeForKids: $('yt-made-for-kids').checked,
     };
     if (scheduledAt) status.publishAt = scheduledAt.toISOString();
     const meta = {
       snippet: {
         title: $('yt-title').value || pickedFile.name,
         description: $('yt-desc').value,
-        categoryId: '22',
+        categoryId: $('yt-category').value,
+        tags,
       },
       status,
     };
+    const license = $('yt-license').value;
+    if (license !== 'youtube') meta.snippet.license = license;
     const session = await startResumable(meta, blob.size);
 
     $('yt-bar').style.width = '0%';
@@ -750,6 +797,9 @@ async function doUpload(e) {
     $('yt-form').hidden = true;
     $('yt-done').hidden = false;
     $('yt-next-hint').hidden = true;
+
+    // set comments/embedding after upload (best effort: does not undo a successful upload)
+    try { await applyExtraSettings(video.id); } catch (_) {}
 
     // clear the remembered file; a preset stays selected so the next stock video gets the next free slot
     pickedFile = null;
