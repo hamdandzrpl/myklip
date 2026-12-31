@@ -57,6 +57,8 @@ let uploadCancelled = false;   // the user pressed "Cancel upload"
 let uploadAbort = null;        // AbortController for the active download/upload
 let folderLoadPromise = null;  // resolves when the current folder list finishes rendering
 let currentFolderVideos = [];  // video files of the folder currently listed
+let currentFolderFiles = [];   // every file of the folder currently listed (incl. .txt/.md sidecars)
+let sidecarSnapshot = null;    // form state before a sidecar was applied, for Undo
 
 const $ = id => document.getElementById(id);
 
@@ -288,6 +290,7 @@ async function openFolderPicker() {
   $('yt-list-tools').hidden = true;
   $('yt-search-empty').hidden = true;
   currentFolderVideos = [];
+  currentFolderFiles = [];
   try {
     const folders = await listDrive("mimeType = 'application/vnd.google-apps.folder' and trashed = false", 'name');
     renderFolderList(folders);
@@ -307,6 +310,7 @@ function renderFolderList(folders) {
   $('yt-list-tools').hidden = true;
   $('yt-search-empty').hidden = true;
   currentFolderVideos = [];
+  currentFolderFiles = [];
   const info = document.createElement('p');
   info.className = 'yt__note';
   info.textContent = 'Pick a folder to see its videos (sub-folders come first).';
@@ -344,6 +348,7 @@ function openFolder(folder, restoreFileId) {
   $('yt-search-empty').hidden = true;
   $('yt-search').value = '';
   currentFolderVideos = [];
+  currentFolderFiles = [];
   const box = $('yt-files');
   box.innerHTML = '';
   const info = document.createElement('p');
@@ -397,6 +402,7 @@ function renderVideos(files, restoreFileId) {
 
   const vids = files.filter(f => (f.mimeType || '').startsWith('video/'));
   currentFolderVideos = vids;
+  currentFolderFiles = files;
   if (!vids.length) {
     const none = document.createElement('p');
     none.className = 'yt__note';
@@ -462,6 +468,403 @@ function fmtSize(n) {
   return Math.round(n / 1e3) + ' KB';
 }
 
+// ---------- sidecar recipes: a .md or .txt next to the video fills in every setting ----------
+
+const RECIPE_MAX_BYTES = 256 * 1024;
+const RECIPE_ALIASES = {
+  title: 'title', judul: 'title',
+  description: 'description', desc: 'description', deskripsi: 'description',
+  tags: 'tags', tag: 'tags',
+  visibility: 'privacy', privacy: 'privacy', privasi: 'privacy', 'visibilitas': 'privacy',
+  category: 'category', kategori: 'category',
+  license: 'license', lisensi: 'license',
+  'video language': 'lang', 'bahasa video': 'lang', language: 'lang', lang: 'lang',
+  'title language': 'langTitle', 'bahasa judul': 'langTitle', 'bahasa judul dan deskripsi': 'langTitle',
+  'made for kids': 'madeForKids', 'untuk anak': 'madeForKids',
+  embeddable: 'embeddable', 'allow embedding': 'embeddable',
+  comments: 'commentEnabled', comment: 'commentEnabled', komentar: 'commentEnabled', 'allow comments': 'commentEnabled',
+  publish: 'when', when: 'when', schedule: 'when', jadwal: 'when',
+  'publish at': 'publishAt', 'publish_at': 'publishAt', 'schedule at': 'publishAt', 'tanggal tayang': 'publishAt',
+  preset: 'preset', 'preset name': 'preset', 'preset id': 'preset', 'nama preset': 'preset',
+  remember: 'remember', 'remember settings': 'remember',
+  'auto apply': 'auto', 'auto apply setting': 'auto', auto: 'auto', otomatis: 'auto',
+};
+const LANG_ALIASES = {
+  id: 'id', indonesian: 'id', 'bahasa indonesia': 'id', indo: 'id',
+  en: 'en', english: 'en', inggris: 'en',
+  ms: 'ms', malay: 'ms', melayu: 'ms',
+  ar: 'ar', arabic: 'ar', arab: 'ar',
+  de: 'de', german: 'de', jerman: 'de',
+  es: 'es', spanish: 'es', spanyol: 'es',
+  fr: 'fr', french: 'fr', prancis: 'fr',
+  hi: 'hi', hindi: 'hi', ja: 'ja', japanese: 'ja', jepang: 'ja',
+  ko: 'ko', korean: 'ko', korea: 'ko',
+  pt: 'pt', portuguese: 'pt', portugis: 'pt',
+  th: 'th', thai: 'th', vi: 'vi', vietnamese: 'vi', vietnam: 'vi',
+  zh: 'zh', chinese: 'zh', mandarin: 'zh', 'china': 'zh',
+};
+const BOOL_WORDS = {
+  yes: true, true: true, on: true, ya: true, y: true, '1': true, allow: true, active: true,
+  no: false, false: false, off: false, tidak: false, n: false, '0': false, block: false, disabled: false,
+};
+
+function readBool(value, fallback) {
+  if (typeof value === 'boolean') return value;
+  const key = String(value || '').trim().toLowerCase();
+  if (key in BOOL_WORDS) return BOOL_WORDS[key];
+  if (!key) return fallback;
+  if (key.startsWith('allow') || key.startsWith('enable') || key.startsWith('bisa') || key.startsWith('ya')) return true;
+  if (key.startsWith('disallow') || key.startsWith('disable') || key.startsWith('no') || key.startsWith('tidak') || key.startsWith('off') || key.startsWith('hidden')) return false;
+  return fallback;
+}
+
+function normRecipeKey(raw) {
+  const key = String(raw || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return RECIPE_ALIASES[key] || null;
+}
+
+function resolveLang(value) {
+  const key = String(value || '').trim().toLowerCase();
+  if (!key || key === 'auto' || key === 'none' || key === 'unset') return '';
+  return LANG_ALIASES[key] || key;
+}
+
+function resolvePrivacy(value) {
+  const key = String(value || '').trim().toLowerCase();
+  if (key === 'public' || key === 'publik' || key === 'umum') return 'public';
+  if (key === 'unlisted' || key === 'tidak publik' || key === 'tidak terdaftar') return 'unlisted';
+  if (key === 'private' || key === 'privat' || key === 'pribadi' || key === 'tersembunyi') return 'private';
+  return null;
+}
+
+// "18 Jan 2027 19:00", "2027-01-18 19:00", "2027-01-18T19:00:00+07:00" (ISO strings are parsed as-is)
+function parseRecipeDate(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(raw) ? raw : raw.replace(' ', 'T');
+  let d = new Date(iso);
+  if (isNaN(d.getTime())) d = new Date(raw);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function listTargetFor(key) {
+  const list = LANG_ALIASES;
+  return list;
+}
+
+// collect keys that belong to the `video:` block (plus top-level aliases) and generic key: value pairs
+function parseRecipe(text) {
+  const data = {};
+  const source = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = source.split('\n');
+
+  const setValue = (key, value) => {
+    if (!key) return;
+    const current = data[key];
+    const isOurKey = ['tags', 'lang', 'langTitle', 'publishAt', 'preset', 'when'].includes(key);
+    if (isOurKey) {
+      data[key] = value;
+      return;
+    }
+    if (current === undefined || current === null || current === '') data[key] = value;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // comment: heading, or top-level `#`, `//`, `;`
+    if (/^\s{0,3}#{1,6}\s/.test(line) && !/:/.test(line)) continue;
+    if (/^\s*(\/\/|;)/.test(line)) continue;
+    if (!line.trim()) continue;
+
+    const m = /^([A-Za-z][\w \-/()]*?)\s*:\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const rawKey = m[1].trim().toLowerCase();
+    const key = normRecipeKey(rawKey);
+    const rest = m[2];
+    const trimmed = rest.trim();
+
+    if (key && /^[|>][+-]?$/.test(trimmed)) {
+      const block = [];
+      let j = i + 1;
+      while (j < lines.length) {
+        if (!lines[j].trim()) { block.push(''); j++; continue; }
+        if (/^\s/.test(lines[j])) { block.push(lines[j].replace(/^\s{1,4}/, '')); j++; continue; }
+        break;
+      }
+      setValue(key, block.join('\n').trim());
+      i = j - 1;
+      continue;
+    }
+
+    if (trimmed === '') {
+      const items = [];
+      let j = i + 1;
+      while (j < lines.length) {
+        const sub = lines[j];
+        if (/^\s*[-*]\s+/.test(sub)) { items.push(sub.replace(/^\s*[-*]\s+/, '').trim()); j++; continue; }
+        if (!sub.trim()) { j++; continue; }
+        break;
+      }
+      if (items.length) {
+        setValue(key || rawKey, items);
+        i = j - 1;
+        continue;
+      }
+      continue;
+    }
+
+    let value = trimmed;
+    if (key === 'tags') {
+      value = value.split(',').map(t => t.trim()).filter(Boolean);
+    } else {
+      value = value.replace(/^["'](.*)["']$/, '$1');
+    }
+    setValue(key || rawKey, value);
+  }
+
+  // normalise into an "ops" object with only the fields we understand
+  const out = { title: null, description: null, tags: null, privacy: null, category: null, license: null, lang: null, langTitle: null, madeForKids: null, embeddable: null, commentEnabled: null, when: null, publishAt: null, preset: null, remember: null, auto: null };
+
+  if (typeof data.title === 'string') out.title = data.title;
+  if (typeof data.description === 'string') out.description = data.description;
+  if (Array.isArray(data.tags)) out.tags = data.tags;
+  else if (typeof data.tags === 'string') out.tags = data.tags.split(',').map(t => t.trim()).filter(Boolean);
+
+  if (data.privacy !== undefined) out.privacy = resolvePrivacy(data.privacy);
+  if (data.category !== undefined) out.category = String(data.category).trim();
+  if (data.license !== undefined) out.license = String(data.license).trim().toLowerCase();
+  if (data.lang !== undefined) out.lang = resolveLang(data.lang);
+  if (data.langTitle !== undefined) out.langTitle = resolveLang(data.langTitle);
+  if (data.madeForKids !== undefined) out.madeForKids = readBool(data.madeForKids, null);
+  if (data.embeddable !== undefined) out.embeddable = readBool(data.embeddable, null);
+  if (data.commentEnabled !== undefined) out.commentEnabled = readBool(data.commentEnabled, null);
+  if (data.remember !== undefined) out.remember = readBool(data.remember, null);
+  if (data.auto !== undefined) out.auto = readBool(data.auto, null);
+
+  if (data.publishAt !== undefined) out.publishAt = String(data.publishAt).trim();
+  if (data.when !== undefined) {
+    const w = String(data.when).trim().toLowerCase();
+    if (w === 'preset' || w === 'now' || w === 'custom') out.when = w;
+    else if (out.publishAt) out.when = 'custom';
+  }
+  if (out.publishAt) out.when = 'custom';
+  if (data.preset !== undefined) {
+    out.preset = String(data.preset).trim();
+    if (out.when === null) out.when = 'preset';
+  }
+
+  // fall back to the whole document for free-form .txt files with no key: value lines
+  if (!data.title && !data.description && !data.tags) {
+    const prose = source.trim();
+    if (prose && !/^[\w \-/()]+:/m.test(source)) {
+      const [first, ...rest] = prose.split('\n');
+      out.title = first.trim().replace(/^#+\s*/, '');
+      out.description = rest.join('\n').trim();
+    }
+  }
+  return out;
+}
+
+function findSidecarFor(video) {
+  const stem = String(video.name || '').replace(/\.[^.]+$/, '').toLowerCase();
+  if (!stem) return null;
+  const match = currentFolderFiles.find(f => {
+    const name = String(f.name || '');
+    const isText = /\.(md|markdown|txt|text)$/i.test(name) || f.mimeType === 'text/markdown' || f.mimeType === 'text/plain';
+    return isText && name.replace(/\.[^.]+$/, '').toLowerCase() === stem;
+  });
+  return match || null;
+}
+
+function snapshotForm() {
+  return {
+    title: $('yt-title').value,
+    desc: $('yt-desc').value,
+    tags: tagList.slice(),
+    privacy: $('yt-privacy').value,
+    category: $('yt-category').value,
+    license: $('yt-license').value,
+    lang: $('yt-lang').value,
+    langTitle: $('yt-lang-title').value,
+    madeForKids: $('yt-made-for-kids').checked,
+    embeddable: $('yt-embeddable').checked,
+    commentEnabled: $('yt-comment-enabled').checked,
+    when: $('yt-when').value,
+    whenAt: $('yt-when-at').value,
+    presetId: $('yt-preset-select').value,
+    remember: $('yt-remember-settings').checked,
+  };
+}
+
+function restoreForm(snap) {
+  if (!snap) return;
+  $('yt-title').value = snap.title;
+  $('yt-desc').value = snap.desc;
+  tagList = snap.tags.slice();
+  renderTags();
+  $('yt-privacy').value = snap.privacy;
+  $('yt-category').value = snap.category;
+  $('yt-license').value = snap.license;
+  $('yt-lang').value = snap.lang;
+  $('yt-lang-title').value = snap.langTitle;
+  $('yt-made-for-kids').checked = snap.madeForKids;
+  $('yt-embeddable').checked = snap.embeddable;
+  $('yt-comment-enabled').checked = snap.commentEnabled;
+  $('yt-when').value = snap.when;
+  $('yt-when-at').value = snap.whenAt;
+  $('yt-preset-select').value = snap.presetId;
+  $('yt-remember-settings').checked = snap.remember;
+  updateScheduleUI();
+  updateSummary();
+}
+
+function applyRecipe(recipe) {
+  const applied = [];
+  if (recipe.title) { $('yt-title').value = recipe.title.slice(0, 100); applied.push('title'); }
+  if (recipe.description !== null) { $('yt-desc').value = recipe.description.slice(0, 5000); applied.push('description'); }
+  if (recipe.tags) { tagList = recipe.tags.slice(); renderTags(); applied.push('tags'); }
+  if (recipe.privacy) { $('yt-privacy').value = recipe.privacy; applied.push('visibility'); }
+  if (recipe.category) {
+    // accept a numeric id ("27") or a label ("education", "pendidikan") for the category dropdown
+    const options = Array.from($('yt-category').options);
+    const want = recipe.category.toLowerCase();
+    const byValue = options.find(o => o.value === want);
+    const byLabel = options.find(o => o.textContent.toLowerCase().includes(want) || o.textContent.toLowerCase().startsWith(want));
+    if (byValue || byLabel) { $('yt-category').value = (byValue || byLabel).value; applied.push('category'); }
+  }
+  if (recipe.license) {
+    const license = recipe.license === 'creativecommons' || recipe.license === 'creative commons' || recipe.license === 'cc' ? 'creativeCommon' : recipe.license === 'youtube' || recipe.license === 'standard' || recipe.license === 'standard youtube' ? 'youtube' : null;
+    if (license) { $('yt-license').value = license; applied.push('license'); }
+  }
+  if (recipe.lang !== null && hasSelectValue('yt-lang', recipe.lang)) { $('yt-lang').value = recipe.lang; if (recipe.lang) applied.push('video language'); }
+  if (recipe.langTitle !== null && hasSelectValue('yt-lang-title', recipe.langTitle)) { $('yt-lang-title').value = recipe.langTitle; if (recipe.langTitle) applied.push('title language'); }
+  if (recipe.madeForKids !== null) { $('yt-made-for-kids').checked = recipe.madeForKids; applied.push('made for kids'); }
+  if (recipe.embeddable !== null) { $('yt-embeddable').checked = recipe.embeddable; applied.push('embedding'); }
+  if (recipe.commentEnabled !== null) { $('yt-comment-enabled').checked = recipe.commentEnabled; applied.push('comments'); }
+
+  let scheduleText = '';
+  if (recipe.when === 'preset' && recipe.preset) {
+    const preset = presets.find(p => p.id === recipe.preset) || presets.find(p => p.name.toLowerCase() === recipe.preset.toLowerCase());
+    if (preset) {
+      renderPresetSelect();
+      $('yt-when').value = 'preset';
+      $('yt-preset-select').value = preset.id;
+      scheduleText = 'preset "' + preset.name + '"';
+      applied.push('preset');
+    }
+  } else if (recipe.publishAt) {
+    const d = parseRecipeDate(recipe.publishAt);
+    if (d && d.getTime() > Date.now() + 5 * 60 * 1000) {
+      const pad = n => String(n).padStart(2, '0');
+      $('yt-when').value = 'custom';
+      $('yt-when-at').value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      scheduleText = 'publish at ' + fmtDateTime(d);
+      applied.push('schedule');
+    }
+  } else if (recipe.when === 'now') {
+    $('yt-when').value = 'now';
+    $('yt-when-at').value = '';
+  }
+  if (recipe.remember !== null) {
+    $('yt-remember-settings').checked = recipe.remember;
+    if (!recipe.remember) { try { localStorage.removeItem(SETTINGS_KEY); } catch {} }
+  }
+  updateScheduleUI();
+  updateSummary();
+  return { applied, scheduleText };
+}
+
+function showSidecarBanner(text) {
+  const el = $('yt-sidecar');
+  if (!el) return;
+  $('yt-sidecar-text').textContent = text;
+  el.hidden = false;
+}
+
+function hideSidecarBanner() {
+  const el = $('yt-sidecar');
+  if (el) el.hidden = true;
+}
+
+function loadTextFile(file, token) {
+  return fetch('https://www.googleapis.com/drive/v3/files/' + file.id + '?alt=media', {
+    headers: { Authorization: 'Bearer ' + token },
+  }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+}
+
+// read the sidecar (if any) for a picked video and apply its settings
+async function maybeApplyRecipe(video) {
+  hideSidecarBanner();
+  sidecarSnapshot = null;
+  const sidecar = findSidecarFor(video);
+  if (!sidecar || !token) return;
+  if (Number(sidecar.size) > RECIPE_MAX_BYTES) {
+    showSidecarBanner(sidecar.name + ' is too large to read (limit 256 KB).');
+    return;
+  }
+  try {
+    const text = await loadTextFile(sidecar, token.access_token);
+    if (!pickedFile || pickedFile.id !== video.id) return; // the user moved on while it loaded
+    const recipe = parseRecipe(text);
+    if (recipe.auto === false) {
+      showSidecarBanner('Found ' + sidecar.name + ' but "auto apply: no" is set, so nothing was changed.');
+      return;
+    }
+    sidecarSnapshot = snapshotForm();
+    const { applied, scheduleText } = applyRecipe(recipe);
+    const parts = [];
+    if (applied.length) parts.push('applied ' + applied.length + ' setting' + (applied.length > 1 ? 's' : '') + ': ' + applied.join(', '));
+    if (scheduleText) parts.push(scheduleText);
+    $('yt-sidecar-text').textContent = sidecar.name + ': ' + (parts.length ? parts.join(' · ') : 'no recognised settings, check the format guide');
+    $('yt-sidecar').dataset.name = sidecar.name;
+    $('yt-sidecar').hidden = false;
+  } catch (e) {
+    showSidecarBanner('Could not read ' + sidecar.name + ': ' + e.message);
+  }
+}
+
+// the in-form format guide (mirrors docs/RECIPE_FORMAT.md)
+const RECIPE_HELP_HTML = `
+  <h3>Automatic settings from a .md or .txt file</h3>
+  <p>Put a text file in the same Drive folder as the video, with the same name: <code>clip.mp4</code> pairs with <code>clip.md</code> or <code>clip.txt</code>. When you pick the video, myklip reads the file and fills in every setting it knows. Nothing is uploaded until you press Upload to YouTube, and the banner above the form has an Undo button.</p>
+  <p>Format: one <code>key: value</code> per line. Keys are not case sensitive. <code>#</code> headings and lines starting with <code>#</code>, <code>//</code> or <code>;</code> are ignored. Values can be written in English or Indonesian.</p>
+  <pre>title: 3D cutaway of a fiber optic cable
+description: |
+  How light travels through fiber optics,
+  explained with a 3D cutaway animation.
+
+  Watch the full series: https://example.com
+tags: fiber optics, total internal reflection, optics science
+visibility: public
+category: Education
+license: standard
+video language: English
+title language: English
+made for kids: no
+embeddable: yes
+comments: yes
+publish at: 2026-06-01 19:00
+preset: Daily stock</pre>
+  <h3>Supported keys</h3>
+  <ul>
+    <li><code>title</code> (judul), <code>description</code> (deskripsi), <code>tags</code> (koma atau daftar <code>- tag</code>)</li>
+    <li><code>visibility</code>: public / unlisted / private, <code>category</code>: name or numeric id, <code>license</code>: standard / creative commons</li>
+    <li><code>video language</code>, <code>title language</code>: English, Indonesian, etc. (or en, id, ...)</li>
+    <li><code>made for kids</code>, <code>embeddable</code>, <code>comments</code>: yes / no</li>
+    <li><code>publish at</code> (date &amp; time in your local time), <code>preset</code> (preset name or id), or <code>publish: now</code></li>
+    <li><code>remember: no</code> if this file should not update the saved settings</li>
+  </ul>
+  <p>Only <code>title</code>, <code>description</code> and <code>tags</code> accept multi-line values (use <code>|</code> after the colon, then indent the lines). Missing keys are left as they are. English &amp; Indonesian keys are both accepted; the full reference is in <code>docs/RECIPE_FORMAT.md</code>.</p>
+`;
+
+function toggleRecipeHelp(force) {
+  const box = $('yt-recipe-help');
+  if (!box) return;
+  const show = force !== undefined ? force : box.hidden;
+  if (show) box.innerHTML = RECIPE_HELP_HTML;
+  box.hidden = !show;
+}
+
 function pickVideo(f, btn) {
   const isNew = !pickedFile || pickedFile.id !== f.id;
   pickedFile = f;
@@ -499,6 +902,7 @@ function pickVideo(f, btn) {
   $('yt-form-panel').hidden = false;
   updateSummary();
   updateSteps();
+  maybeApplyRecipe(f);
   $('yt-form-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
@@ -1451,6 +1855,16 @@ document.addEventListener('DOMContentLoaded', () => {
   $('yt-preset-form').addEventListener('submit', savePresetFromForm);
   $('yt-track-refresh').addEventListener('click', checkTracker);
   $('yt-search').addEventListener('input', applySearch);
+  $('yt-recipe-help-btn').addEventListener('click', () => toggleRecipeHelp());
+  $('yt-sidecar-undo').addEventListener('click', () => {
+    restoreForm(sidecarSnapshot);
+    sidecarSnapshot = null;
+    hideSidecarBanner();
+  });
+  $('yt-sidecar-dismiss').addEventListener('click', () => {
+    sidecarSnapshot = null;
+    hideSidecarBanner();
+  });
   $('yt-refresh-folder').addEventListener('click', refreshFolderList);
   $('yt-upload-cancel').addEventListener('click', cancelUpload);
   $('yt-next').addEventListener('click', pickNextAvailable);

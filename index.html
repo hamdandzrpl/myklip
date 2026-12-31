@@ -588,6 +588,41 @@
   .yt__tags-count { font-variant-numeric: tabular-nums; }
   .yt__tags-count[data-over="true"] { color: #b3261e; font-weight: 600; }
   :root[data-theme="dark"] .yt__tags-count[data-over="true"] { color: #f2b8b5; }
+
+  /* sidecar recipe (.md/.txt next to the video) */
+  .yt__sidecar {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+    border: 1px solid color-mix(in oklab, var(--p-ok) 35%, transparent);
+    background: color-mix(in oklab, var(--p-ok) 7%, transparent);
+  }
+  .yt__sidecar-text { flex: 1; min-width: 0; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
+  .yt__sidecar-text b { font-weight: 600; }
+  .yt__sidecar-actions { display: flex; gap: 6px; flex: none; }
+  .yt__sidecar .btn { min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+  .yt__linkbtn {
+    border: 0; background: none; padding: 0; font: inherit; font-size: inherit; color: var(--accent);
+    cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+  }
+  .yt__recipe-note { margin: 0; }
+  .yt__recipe-note code, .yt__help code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+    padding: 1px 5px; border-radius: 5px; background: color-mix(in oklab, var(--p-ink) 7%, transparent); color: var(--ink);
+  }
+  .yt__help {
+    border: 1px solid var(--shell-line); border-radius: 11px; padding: 14px 16px; font-size: 12.5px; line-height: 1.55;
+    background: color-mix(in oklab, var(--p-bg) 55%, var(--p-surface)); display: grid; gap: 10px; min-width: 0;
+  }
+  .yt__help h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+  .yt__help p, .yt__help li { color: var(--muted); max-width: 76ch; }
+  .yt__help p { margin: 0; }
+  .yt__help ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+  .yt__help li { list-style: disc; display: list-item; }
+  .yt__help li::before { display: none; content: none; }
+  .yt__help pre {
+    margin: 0; padding: 11px 12px; border-radius: 9px; overflow-x: auto; max-width: 100%;
+    background: color-mix(in oklab, var(--p-ink) 6%, transparent); border: 1px solid var(--shell-line-soft);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.5; color: var(--ink);
+  }
   .yt__more { border: 1px solid var(--shell-line-soft); border-radius: 10px; overflow: hidden; }
   .yt__more summary {
     display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer;
@@ -815,6 +850,13 @@
 
             <div class="panel" id="yt-form-panel" hidden>
               <h2>Upload <span id="yt-file-title"></span></h2>
+              <div class="yt__sidecar" id="yt-sidecar" hidden>
+                <span class="yt__sidecar-text" id="yt-sidecar-text"></span>
+                <span class="yt__sidecar-actions">
+                  <button class="btn" type="button" id="yt-sidecar-undo">Undo</button>
+                  <button class="btn" type="button" id="yt-sidecar-dismiss" aria-label="Dismiss">×</button>
+                </span>
+              </div>
               <form class="yt__form" id="yt-form">
                 <div class="yt__summary" id="yt-summary">
                   <img id="yt-summary-thumb" alt="" hidden>
@@ -992,6 +1034,8 @@
               </div>
               <p class="yt__error" id="yt-upload-error" hidden></p>
               <p class="yt__note">Uploading streams the file from Drive through this page to YouTube. Keep this tab open until the progress bar finishes. Videos from unaudited apps land as private first, and a scheduled video may stay private past its publish time until the app is verified by Google.</p>
+              <p class="yt__note yt__recipe-note">Tip: put a <code>.md</code> or <code>.txt</code> file next to the video with the same name (for example <code>clip.mp4</code> and <code>clip.md</code>) to fill in every setting automatically. <button class="yt__linkbtn" type="button" id="yt-recipe-help-btn">Read the format guide</button></p>
+              <div class="yt__help" id="yt-recipe-help" hidden></div>
             </div>
           </div>
 
