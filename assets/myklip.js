@@ -552,8 +552,72 @@ function listTargetFor(key) {
   return list;
 }
 
-// collect keys that belong to the `video:` block (plus top-level aliases) and generic key: value pairs
-function parseRecipe(text) {
+// flatten JSON recipes: allow {video:{...}}, {settings:{...}}, snake_case keys, top-level arrays
+function normalizeKeysDeep(value, depth) {
+  if (Array.isArray(value)) return value.map(v => normalizeKeysDeep(v, depth + 1));
+  if (!value || typeof value !== 'object') return value;
+  const out = {};
+  Object.keys(value).forEach(k => {
+    const nk = k.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    let v = value[k];
+    if (depth === 0 && ['video', 'settings', 'setting', 'config', 'recipe'].includes(nk)) {
+      v = normalizeKeysDeep(v, 1);
+      if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(out, v);
+      return;
+    }
+    if (Array.isArray(v) && nk === 'tags') { out.tags = v.map(String); return; }
+    const mapped = normRecipeKey(nk) || nk;
+    out[mapped] = normalizeKeysDeep(v, depth + 1);
+  });
+  return out;
+}
+
+// turn generic key/value data (from markdown or JSON) into the recipe object
+function buildRecipeOut(data, rawText) {
+  const out = { title: null, description: null, tags: null, privacy: null, category: null, license: null, lang: null, langTitle: null, madeForKids: null, embeddable: null, commentEnabled: null, when: null, publishAt: null, preset: null, remember: null, auto: null };
+
+  if (typeof data.title === 'string') out.title = data.title;
+  if (typeof data.description === 'string') out.description = data.description;
+  if (Array.isArray(data.tags)) out.tags = data.tags.map(t => String(t).trim()).filter(Boolean);
+  else if (typeof data.tags === 'string') out.tags = data.tags.split(',').map(t => t.trim()).filter(Boolean);
+
+  if (data.privacy !== undefined) out.privacy = resolvePrivacy(data.privacy);
+  if (data.category !== undefined) out.category = String(data.category).trim();
+  if (data.license !== undefined) out.license = String(data.license).trim().toLowerCase();
+  if (data.lang !== undefined) out.lang = resolveLang(data.lang);
+  if (data.langTitle !== undefined) out.langTitle = resolveLang(data.langTitle);
+  if (data.madeForKids !== undefined) out.madeForKids = readBool(data.madeForKids, null);
+  if (data.embeddable !== undefined) out.embeddable = readBool(data.embeddable, null);
+  if (data.commentEnabled !== undefined) out.commentEnabled = readBool(data.commentEnabled, null);
+  if (data.remember !== undefined) out.remember = readBool(data.remember, null);
+  if (data.auto !== undefined) out.auto = readBool(data.auto, null);
+
+  if (data.publishAt !== undefined) out.publishAt = String(data.publishAt).trim();
+  if (data.when !== undefined) {
+    const w = String(data.when).trim().toLowerCase();
+    if (w === 'preset' || w === 'now' || w === 'custom') out.when = w;
+    else if (out.publishAt) out.when = 'custom';
+  }
+  if (out.publishAt) out.when = 'custom';
+  if (data.preset !== undefined) {
+    out.preset = String(data.preset).trim();
+    if (out.when === null) out.when = 'preset';
+  }
+
+  // fall back to the whole document for free-form .txt files with no key: value lines
+  if (out.title === null && out.description === null && out.tags === null) {
+    const prose = String(rawText || '').trim();
+    if (prose && !/^[\w \-/()]+:/m.test(prose) && !prose.startsWith('{')) {
+      const [first, ...rest] = prose.split('\n');
+      out.title = first.trim().replace(/^#+\s*/, '');
+      out.description = rest.join('\n').trim();
+    }
+  }
+  return out;
+}
+
+// markdown / txt parser: one `key: value` per line, `|` blocks, `- item` lists
+function parseKeyValueRecipe(text) {
   const data = {};
   const source = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = source.split('\n');
@@ -621,48 +685,27 @@ function parseRecipe(text) {
     }
     setValue(key || rawKey, value);
   }
+  return data;
+}
 
-  // normalise into an "ops" object with only the fields we understand
-  const out = { title: null, description: null, tags: null, privacy: null, category: null, license: null, lang: null, langTitle: null, madeForKids: null, embeddable: null, commentEnabled: null, when: null, publishAt: null, preset: null, remember: null, auto: null };
+// JSON parser: a .md/.txt holding a JSON object, or a file saved as .json
+function parseJsonRecipe(text) {
+  let raw = String(text || '').replace(/^\uFEFF/, '').trim();
+  const fence = /^```[a-zA-Z]*\s*\n([\s\S]*?)\n```/.exec(raw);
+  if (fence) raw = fence[1].trim();
+  if (!raw.startsWith('{')) return null;
+  let obj;
+  try { obj = JSON.parse(raw); } catch (e) { return null; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  return normalizeKeysDeep(obj, 0);
+}
 
-  if (typeof data.title === 'string') out.title = data.title;
-  if (typeof data.description === 'string') out.description = data.description;
-  if (Array.isArray(data.tags)) out.tags = data.tags;
-  else if (typeof data.tags === 'string') out.tags = data.tags.split(',').map(t => t.trim()).filter(Boolean);
-
-  if (data.privacy !== undefined) out.privacy = resolvePrivacy(data.privacy);
-  if (data.category !== undefined) out.category = String(data.category).trim();
-  if (data.license !== undefined) out.license = String(data.license).trim().toLowerCase();
-  if (data.lang !== undefined) out.lang = resolveLang(data.lang);
-  if (data.langTitle !== undefined) out.langTitle = resolveLang(data.langTitle);
-  if (data.madeForKids !== undefined) out.madeForKids = readBool(data.madeForKids, null);
-  if (data.embeddable !== undefined) out.embeddable = readBool(data.embeddable, null);
-  if (data.commentEnabled !== undefined) out.commentEnabled = readBool(data.commentEnabled, null);
-  if (data.remember !== undefined) out.remember = readBool(data.remember, null);
-  if (data.auto !== undefined) out.auto = readBool(data.auto, null);
-
-  if (data.publishAt !== undefined) out.publishAt = String(data.publishAt).trim();
-  if (data.when !== undefined) {
-    const w = String(data.when).trim().toLowerCase();
-    if (w === 'preset' || w === 'now' || w === 'custom') out.when = w;
-    else if (out.publishAt) out.when = 'custom';
-  }
-  if (out.publishAt) out.when = 'custom';
-  if (data.preset !== undefined) {
-    out.preset = String(data.preset).trim();
-    if (out.when === null) out.when = 'preset';
-  }
-
-  // fall back to the whole document for free-form .txt files with no key: value lines
-  if (!data.title && !data.description && !data.tags) {
-    const prose = source.trim();
-    if (prose && !/^[\w \-/()]+:/m.test(source)) {
-      const [first, ...rest] = prose.split('\n');
-      out.title = first.trim().replace(/^#+\s*/, '');
-      out.description = rest.join('\n').trim();
-    }
-  }
-  return out;
+function parseRecipe(text) {
+  const source = String(text || '').replace(/^\uFEFF/, '');
+  // JSON first (agents usually emit JSON; it handles newlines in descriptions cleanly)
+  const jsonData = parseJsonRecipe(source);
+  if (jsonData) return buildRecipeOut(jsonData, source);
+  return buildRecipeOut(parseKeyValueRecipe(source), source);
 }
 
 function findSidecarFor(video) {
@@ -670,7 +713,7 @@ function findSidecarFor(video) {
   if (!stem) return null;
   const match = currentFolderFiles.find(f => {
     const name = String(f.name || '');
-    const isText = /\.(md|markdown|txt|text)$/i.test(name) || f.mimeType === 'text/markdown' || f.mimeType === 'text/plain' || f.mimeType === 'application/vnd.google-apps.document';
+    const isText = /\.(md|markdown|txt|text|json)$/i.test(name) || f.mimeType === 'text/markdown' || f.mimeType === 'text/plain' || f.mimeType === 'application/json' || f.mimeType === 'application/vnd.google-apps.document';
     return isText && name.replace(/\.[^.]+$/, '').toLowerCase() === stem;
   });
   return match || null;
